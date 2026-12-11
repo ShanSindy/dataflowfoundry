@@ -57,7 +57,8 @@ docker compose run --rm pipeline generate --profile standard --seed 42 --defects
 Turn on `dff_pipeline` in Airflow (http://127.0.0.1:8189), then open Superset
 (http://127.0.0.1:8188). Details, including logins: [operations.md](docs/operations.md).
 
-Quality gates: `docker compose run --rm dev sh scripts/verify.sh`
+Quality gates: `docker compose run --rm dev sh scripts/verify.sh`. End-to-end smoke test, with the
+stack stopped: `python scripts/smoke.py`
 
 ## Security
 

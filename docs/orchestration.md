@@ -25,7 +25,8 @@ docker compose --profile orchestration up -d --wait
 Command-line steps and troubleshooting are in [operations.md](operations.md).
 
 UI: http://127.0.0.1:8189, user `admin`, password in `secrets/airflow_admin_password`.
-Airflow usage collection is disabled. CI does not start Airflow; the drills below were run locally.
+Airflow usage collection is disabled. CI runs the DAG once with `airflow dags test`, without the web server or
+scheduler; the drills below were run locally.
 
 ## Failure drills (2026-12-10, standard profile, 150 deliveries)
 

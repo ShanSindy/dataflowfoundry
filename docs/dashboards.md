@@ -23,7 +23,8 @@ The data operations marts for deliveries, rejections, load attempts and build hi
 that dashboard shows a failed load immediately, not after the next successful build.
 
 The tests run each chart's aggregate as `dff_bi` against a generated warehouse, so a renamed column
-or a metric that stops returning data fails CI. CI does not start Superset itself.
+or a metric that stops returning data fails CI. The CI smoke job also starts Superset from empty
+volumes and checks that every dashboard and chart is provisioned; it does not render them.
 
 | Dashboard | Shows | Filters |
 |---|---|---|

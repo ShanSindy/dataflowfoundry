@@ -28,3 +28,15 @@ jobs:
         run: |
           docker compose --profile test build dev
           docker compose run --rm dev sh scripts/verify.sh
+
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Throwaway local secrets
+        run: python3 scripts/init_secrets.py && chmod 644 secrets/*
+      - name: Clean start and end-to-end pipeline
+        run: python3 scripts/smoke.py
