@@ -1,0 +1,51 @@
+# Warehouse model
+
+Built by dbt from `staging` into `marts`. `warehouse` holds views giving the current version of
+each source record. The BI role can read `marts` only.
+
+```mermaid
+erDiagram
+  dim_product ||--o{ fct_order_line : product_key
+  dim_customer ||--o{ fct_order_line : customer_id
+  dim_warehouse ||--o{ fct_order_line : warehouse_id
+  dim_warehouse ||--o{ fct_order_fulfillment : warehouse_id
+  dim_warehouse ||--o{ fct_shipment : warehouse_id
+  dim_product ||--o{ fct_return : product_key
+  dim_product ||--o{ fct_inventory_snapshot : product_key
+  dim_warehouse ||--o{ fct_inventory_movement : warehouse_id
+```
+
+## Facts
+
+| Table | Grain (one row per) | Key | Build |
+|---|---|---|---|
+| fct_order_line | order line, current state | order_id, line_number | incremental |
+| fct_order_fulfillment | order | order_id | incremental |
+| fct_shipment | shipment, current state | shipment_id | incremental |
+| fct_return | return | return_id | incremental |
+| fct_inventory_movement | stock movement | movement_id | incremental |
+| fct_inventory_snapshot | date, warehouse, product | the same three | incremental |
+
+## Dimensions
+- `dim_product` is type 2 (`product_key`, `valid_from`, `valid_to`, `is_current`) because margin and
+  inventory value need the cost in force at the time. The first version covers all earlier time.
+- `dim_warehouse` (with its region), `dim_customer` and `dim_date` hold current attributes. Regional
+  analysis uses the order's warehouse, so customer history is not needed.
+- There are no "unknown" members: ingestion quarantines rows whose references do not exist, and dbt
+  relationship tests check it.
+
+## Incremental behaviour
+Each delivery gets `load_seq` in commit order. A model remembers the highest value it has seen and,
+next time, rebuilds only the orders (or stock rows) touched by later deliveries, including orders
+whose cost a late product correction changes. Marts and dimensions are rebuilt in full.
+
+`dff transform --full-refresh` rebuilds everything. Use it after reprocessing a delivery in a way
+that removes rows: the incremental models do not delete a record that no longer exists in staging.
+
+## Checks run on every build
+Uniqueness and not-null keys, relationships, accepted statuses, no lost or duplicated order lines,
+quantity and money identities, non-overlapping product versions, a snapshot for every day, each
+snapshot equal to the sum of movements, and mart totals equal to fact totals. A failing check fails
+the build. Models already built before the failure stay replaced; there is no blue/green publish.
+
+`dff reconcile` additionally recomputes nine totals from the validated Parquet files in Python.

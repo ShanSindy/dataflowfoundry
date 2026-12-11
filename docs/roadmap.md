@@ -6,8 +6,8 @@
 | 2 | Deterministic source generator | done |
 | 3 | Ingestion and immutable raw storage | done |
 | 4 | Validation and quarantine | done |
-| 5 | Dimensional warehouse (dbt) | not started |
-| 6 | Business metrics and reconciliation | not started |
+| 5 | Dimensional warehouse (dbt) | done |
+| 6 | Business metrics and reconciliation | done |
 | 7 | Orchestration (Airflow) | not started |
 | 8 | Dashboards (Superset) | not started |
 | 9 | Security verification | not started |

@@ -26,6 +26,7 @@ docker compose run --rm dev sh scripts/verify.sh      # every quality gate
 - [Roadmap](docs/roadmap.md)
 - [Synthetic data](docs/synthetic-data.md) and [data dictionary](docs/data-dictionary.md)
 - [Data quality rules](docs/data-quality.md)
+- [Warehouse model](docs/warehouse.md) and [metric definitions](docs/metrics.md)
 
 ## AI-assisted engineering
 
