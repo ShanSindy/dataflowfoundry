@@ -54,7 +54,40 @@ x-airflow: &airflow
   cpus: ${DFF_CPUS:-2}
   restart: unless-stopped
 
+x-superset: &superset
+  build: { context: ., dockerfile: docker/superset/Dockerfile }
+  image: dataflowfoundry-superset
+  profiles: [bi]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  mem_limit: 2g
+  cpus: ${DFF_CPUS:-2}
+
 services:
+  superset-init:
+    <<: *superset
+    command: ["sh", "-c", "superset db upgrade && superset init && python /app/dff/provision.py"]
+    secrets: [db_superset_password, superset_secret_key, superset_admin_password, db_bi_password]
+    networks: [data]
+    depends_on:
+      db: { condition: service_healthy }
+
+  superset:
+    <<: *superset
+    environment:
+      SERVER_WORKER_AMOUNT: "2"
+    secrets: [db_superset_password, superset_secret_key]
+    ports: ["127.0.0.1:8188:8088"]
+    networks: [data, edge]
+    restart: unless-stopped
+    depends_on:
+      superset-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
   migrate:
     <<: *pipeline
     command: ["migrate"]
@@ -145,6 +178,8 @@ secrets:
   airflow_admin_password: { file: ./secrets/airflow_admin_password }
   airflow_jwt_secret: { file: ./secrets/airflow_jwt_secret }
   airflow_fernet_key: { file: ./secrets/airflow_fernet_key }
+  superset_admin_password: { file: ./secrets/superset_admin_password }
+  superset_secret_key: { file: ./secrets/superset_secret_key }
 
 networks:
   data: { internal: true }
