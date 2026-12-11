@@ -3,6 +3,8 @@ name: dataflowfoundry
 x-postgres: &postgres
   build: { context: docker/db }
   image: dataflowfoundry-db
+  # Just-in-time compilation cost more than the short warehouse queries it compiled.
+  command: ["postgres", "-c", "jit=off"]
   environment:
     POSTGRES_USER: dff_admin
     POSTGRES_DB: dff

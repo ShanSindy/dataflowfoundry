@@ -13,13 +13,13 @@ changed as (
 
 shipped as (
     select order_id, line_number, sum(quantity) as quantity
-    from {{ ref('stg_shipment_items') }}
+    from {{ current('shipment_items') }} as items
     group by order_id, line_number
 ),
 
 returned as (
     select order_id, line_number, sum(quantity) as quantity, sum(refund_amount_cents) as cents
-    from {{ ref('stg_returns') }}
+    from {{ current('returns') }} as returns
     group by order_id, line_number
 )
 
@@ -46,8 +46,8 @@ select
     coalesce(r.quantity, 0) as returned_quantity,
     coalesce(r.cents, 0) as refund_cents,
     {{ high_water() }} as load_seq
-from {{ ref('stg_order_items') }} as i
-inner join {{ ref('stg_orders') }} as o on o.order_id = i.order_id
+from {{ current('order_items') }} as i
+inner join {{ current('orders') }} as o on o.order_id = i.order_id
 inner join {{ ref('dim_warehouse') }} as w on w.warehouse_id = o.warehouse_id
 inner join {{ ref('dim_product') }} as p
     on p.product_id = i.product_id and o.ordered_at >= p.valid_from and o.ordered_at < p.valid_to

@@ -8,7 +8,7 @@ changed as ({{ changed_orders() }}),
 
 units as (
     select shipment_id, sum(quantity) as units
-    from {{ ref('stg_shipment_items') }} group by shipment_id
+    from {{ current('shipment_items') }} as items group by shipment_id
 )
 
 select
@@ -27,7 +27,7 @@ select
     round((extract(epoch from s.delivered_at - s.shipped_at) / 3600)::numeric, 2) as transit_hours,
     coalesce(u.units, 0) as units,
     {{ high_water() }} as load_seq
-from {{ ref('stg_shipments') }} as s
+from {{ current('shipments') }} as s
 inner join {{ ref('dim_warehouse') }} as w on w.warehouse_id = s.warehouse_id
 left join units as u on u.shipment_id = s.shipment_id
 {% if is_incremental() %}

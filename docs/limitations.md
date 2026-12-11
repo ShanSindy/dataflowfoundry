@@ -8,7 +8,7 @@ ready, and no compliance claim of any kind.
 | Review | No independent code or security review | Have another engineer review it |
 | Pipeline | One load lock; deliveries load one at a time | Lock per entity or partition |
 | Pipeline | No delete markers; removing records needs reprocessing and a full rebuild | Tombstone records in the contract |
-| Warehouse | Incremental builds are about as slow as full ones | Maintain current-version tables incrementally |
+| Warehouse | An incremental build still costs most of a full one: tests and summary marts cover all history | Maintain marts incrementally and scope data tests to changed rows |
 | Warehouse | A failed data test leaves already-built marts replaced | Build into a shadow schema and swap |
 | Quality | Rules are code; changing a contract means a code change | Versioned contracts with migration rules |
 | Orchestration | No alerting; failures show in the UI only | A local notification on failure |

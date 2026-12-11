@@ -1,6 +1,6 @@
 # Performance
 
-Measured on 2026-12-10 with `python scripts/benchmark.py --profile <name> --out results.json`,
+Measured on 2026-12-11 with `python scripts/benchmark.py --profile <name> --out results.json`,
 which builds an empty stack, runs each stage and removes the stack. Each figure is a single run, so
 treat differences of a few percent as noise.
 
@@ -20,20 +20,21 @@ available to it). Each container is limited to 2 CPUs and 2 GB. PostgreSQL 18.7 
 
 | Stage | small | standard | extended |
 |---|---|---|---|
-| Generate source files | 0.7 | 5.5 (194 MB) | 19.9 (478 MB) |
-| Verify manifests and checksums | 0.4 | 0.5 | 0.5 |
-| Parse and validate only | 0.4 | 3.5 (25 MB) | 11.9 (25 MB) |
-| Ingest everything but the last day | 4.1 | 29.0 (124 MB) | 75.2 (145 MB) |
-| First warehouse build and data tests | 3.9 | 5.8 | 16.2 |
-| Ingest one more day | 0.9 | 1.6 | 3.2 |
-| Incremental build | 4.1 | 6.3 | 16.5 |
-| Full rebuild | 4.0 | 5.9 | 16.4 |
-| Reconcile | 0.7 (175 MB) | 1.3 (337 MB) | 3.3 (685 MB) |
+| Generate source files | 0.7 | 5.2 (194 MB) | 20.4 (478 MB) |
+| Verify manifests and checksums | 0.4 | 0.4 | 0.6 |
+| Parse and validate only | 0.4 | 3.4 (25 MB) | 12.1 (25 MB) |
+| Ingest everything but the last day | 4.0 | 29.3 (124 MB) | 83.7 (146 MB) |
+| First warehouse build and data tests | 3.9 | 5.9 | 15.3 |
+| Ingest one more day | 0.9 | 1.6 | 3.5 |
+| Incremental build | 4.0 | 5.5 | 12.1 |
+| Full rebuild | 4.1 | 6.0 | 16.4 |
+| Reconcile | 0.7 (179 MB) | 1.3 (329 MB) | 3.9 (683 MB) |
 
-Ingestion runs at about 37,000 rows a second on the standard profile and 51,000 on the extended one.
-Validation is about an eighth to a sixth of ingestion time; the rest is mostly database work
-and writing files. The database container's memory peaked at 290 MB, 1.2 GB and 2 GB (its limit,
-which includes file cache).
+Ingestion runs at about 37,000 rows a second on the standard profile and 46,000 on the extended one.
+Validation is about an eighth to a seventh of ingestion time; the rest is mostly database work
+and writing files. The database container's memory peaked at 258 MB, 1.2 GB and 2 GB (its limit,
+which includes file cache). The extended ingest has measured between 75 and 87 s across two days, so
+do not read much into a single run of it.
 
 ## Dashboard queries
 
@@ -42,8 +43,8 @@ Server execution time of all 32 chart aggregates, five runs each, as the BI role
 | Profile | Median | Slowest |
 |---|---|---|
 | small | 0.1 ms | 0.5 ms |
-| standard | 0.3 ms | 1.9 ms |
-| extended | 0.5 ms | 4.3 ms |
+| standard | 0.2 ms | 1.8 ms |
+| extended | 0.6 ms | 4.8 ms |
 
 The marts are small summary tables, which is why. This does not include Superset's own work or the
 browser.
@@ -59,12 +60,35 @@ the run log unchanged on every profile.
 1,508 MB on the extended profile, heading for the 2 GB limit at around five million rows. Keeping the
 data columnar and reading only the needed columns brought that to 3.3 s and 685 MB.
 
-**Incremental builds are not faster than full rebuilds.** The incremental facts rewrite only changed
-rows, but the staging views work out the current version of every record from all of history each
-time, marts are rebuilt in full, and data tests scan everything. About 4 s of CPU per build is dbt
-starting and parsing. Per-model timings showed the same database work either way. The next step
-would be to materialise current-version tables maintained incrementally; it was not done because a
-build is under 20 s at 3.9 million rows and the change would touch every correctness rule.
+**Incremental builds were slower than full rebuilds, partly fixed.** Two causes were measured:
+
+- PostgreSQL's just-in-time compiler. The planner overestimated row counts on the warehouse queries,
+  so it compiled queries that run briefly; in one fact model compilation took 6.3 s, summed over
+  parallel workers. The database now starts with `jit=off`.
+- The staging views worked out the current version of every record in all of history before the
+  incremental facts filtered to changed orders. The facts now apply that filter before choosing
+  current versions, with the same rule.
+
+Median of three builds, in seconds, each starting from a copy of the same database state, on the same
+new day of data (1,624 of 234,420 orders changed on the extended profile):
+
+| | standard incremental | standard full | extended incremental | extended full |
+|---|---|---|---|---|
+| Before | 6.4 | 5.9 | 17.2 | 15.1 |
+| JIT off only | | | 13.6 | 14.0 |
+| Early filter only | | | 14.3 | 15.1 |
+| Both | 5.3 | 5.7 | 11.8 | 13.9 |
+
+Every variant produced identical mart contents, and incremental matched full. On the extended profile
+an incremental build is now 15% faster than a full one and 32% faster than before; on the standard
+profile the difference between the two is small. Do not count on JIT off to speed up full rebuilds:
+they came out faster in this comparison and slower in a repeat of the whole benchmark.
+
+**What is left.** An incremental build still costs most of a full one. dbt parsing alone is about
+2.7 s whatever the data, every data test scans the whole table, and the summary marts are rebuilt in
+full. Maintaining those incrementally would touch every correctness rule and was not done for a build
+of about 12 s at 3.9 million rows. No indexes were added to the marts: nothing measured pointed to
+them.
 
 ## Limits
 
