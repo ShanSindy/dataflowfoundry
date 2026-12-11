@@ -1,0 +1,33 @@
+# DataFlowFoundry
+
+From raw data to reliable business intelligence.
+
+A single-machine batch data platform for a fictional multi-region retailer: deterministic synthetic
+sources, idempotent ingestion, data quality with quarantine, a dimensional warehouse, orchestration
+and dashboards. All data is synthetic.
+
+**Status: in development.** [docs/roadmap.md](docs/roadmap.md) states what exists and what does not.
+
+## Develop
+
+Needs Docker Desktop (or Docker Engine with Compose) and Python 3 on the host to create secrets.
+
+```sh
+python scripts/init_secrets.py                        # once; files in secrets/ are git-ignored
+docker compose run --rm dev sh scripts/verify.sh      # every quality gate
+```
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Decisions](docs/decisions/)
+- [Conventions, data provenance and secrets](docs/conventions.md)
+- [Threat model](docs/threat-model.md)
+- [Roadmap](docs/roadmap.md)
+
+## AI-assisted engineering
+
+This project is built with AI assistance under the maintainer's direction. ChatGPT helped shape the
+assignment and requirements; Claude Code designed, implemented, tested and documented the code and
+reviewed its own work. No independent code review or human verification has taken place unless a
+document says so.
