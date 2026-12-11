@@ -19,6 +19,9 @@ Setup reads the mart columns, so `warehouse-init` first builds any warehouse mod
 exist yet. On a new deployment the dashboards are therefore present but empty until the first
 pipeline run. It never rebuilds a model that already exists.
 
+The data operations marts for deliveries, rejections, load attempts and build history are views, so
+that dashboard shows a failed load immediately, not after the next successful build.
+
 The tests run each chart's aggregate as `dff_bi` against a generated warehouse, so a renamed column
 or a metric that stops returning data fails CI. CI does not start Superset itself.
 

@@ -57,3 +57,25 @@ def test_clean_start_gives_bi_empty_marts_then_loads_normally(clean_db, tmp_path
 
     transform(full_refresh=True)
     assert line_totals() == incremental
+
+
+def test_operational_history_is_visible_without_rebuilding_the_warehouse(clean_db):
+    """A failed load stops the pipeline before the build; the operator must still see it."""
+    drop_warehouse()  # other tests leave incremental facts that no longer match staging
+    init_warehouse()
+    transform()
+    with connect(db_settings("ingest")) as conn:
+        conn.execute(
+            "INSERT INTO ops.run (delivery_id, started_at, finished_at, outcome, failure_class) "
+            "VALUES ('2026-01-01', now(), now(), 'failed', 'checksum_mismatch')"
+        )
+        conn.execute(
+            "INSERT INTO ops.step (step, started_at, outcome) VALUES ('reconcile', now(), 'ok')"
+        )
+
+    with connect(db_settings("bi")) as conn:
+        runs = conn.execute("SELECT outcome, failure_class FROM marts.mart_data_runs").fetchall()
+        steps = conn.execute("SELECT step, outcome FROM marts.mart_data_steps").fetchall()
+
+    assert runs == [("failed", "checksum_mismatch")]
+    assert ("reconcile", "ok") in steps
