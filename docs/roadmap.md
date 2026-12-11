@@ -3,7 +3,7 @@
 | # | Milestone | State |
 |---|---|---|
 | 1 | Foundation: runtime, locks, gates, roles, CI | done |
-| 2 | Deterministic source generator | not started |
+| 2 | Deterministic source generator | done |
 | 3 | Ingestion and immutable raw storage | not started |
 | 4 | Validation and quarantine | not started |
 | 5 | Dimensional warehouse (dbt) | not started |
