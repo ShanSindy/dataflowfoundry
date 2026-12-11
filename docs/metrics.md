@@ -22,7 +22,7 @@ All dates are UTC. Money is stored in cents, USD. A zero denominator gives no va
 | Availability | 1 - stockout rate | snapshot date | mart_inventory_daily |
 | Inventory turnover | COGS in the period / average daily inventory value at cost | shipped date, snapshot date | mart_inventory_daily |
 | Data freshness | latest business date loaded and when | load | mart_data_freshness |
-| Run success rate | loaded or already loaded / finished runs | run | mart_data_runs |
+| Load success rate | loaded / finished load attempts (finding nothing new is not an attempt) | run | mart_data_runs |
 | Rejection rate | rejected rows / source rows | delivery | mart_data_deliveries |
 
 COGS is shipped units times the product cost in force when the order was placed.

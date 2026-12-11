@@ -1,5 +1,7 @@
 """Least privilege, proven against a real server with the real role passwords."""
 
+from pathlib import Path
+
 import psycopg
 import pytest
 
@@ -40,3 +42,12 @@ def test_wrong_password_is_refused():
     wrong = type(settings)(settings.host, settings.port, settings.dbname, settings.user, "wrong")
     with pytest.raises(psycopg.OperationalError):
         connect(wrong)
+
+
+@pytest.mark.parametrize("service", ["airflow", "superset"])
+def test_tool_accounts_cannot_open_the_warehouse_database(service):
+    base = db_settings("bi")
+    password = (Path("/run/secrets") / f"db_{service}_password").read_text().strip()
+    outsider = type(base)(base.host, base.port, "dff", service, password)
+    with pytest.raises(psycopg.OperationalError, match="permission denied for database"):
+        connect(outsider)

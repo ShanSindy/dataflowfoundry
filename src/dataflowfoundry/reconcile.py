@@ -79,11 +79,21 @@ def reconcile(data: Path) -> dict[str, Any]:
                 "SELECT delivery_id FROM ops.delivery WHERE state = 'loaded' ORDER BY load_seq"
             )
         ]
-        warehouse = {}
+        accepted = conn.execute(
+            "SELECT coalesce(sum(f.accepted_rows), 0) FROM ops.delivery_file f "
+            "JOIN ops.delivery d USING (delivery_id) WHERE d.state = 'loaded'"
+        ).fetchone()
+        warehouse = {"validated_rows": int(accepted[0]) if accepted else 0}
         for name, query in _WAREHOUSE.items():
             row = conn.execute(query.encode()).fetchone()
             warehouse[name] = int(row[0] or 0) if row else 0
     source = _from_files(data, deliveries)
+    # A lost or altered file can hide behind later versions of the same records, so count rows too.
+    source["validated_rows"] = sum(
+        pq.read_metadata(path).num_rows
+        for delivery_id in deliveries
+        for path in (data / "validated" / delivery_id).glob("*.parquet")
+    )
     checks = {name: {"source": source[name], "warehouse": warehouse[name]} for name in source}
     return {
         "deliveries": len(deliveries),
