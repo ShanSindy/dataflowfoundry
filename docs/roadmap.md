@@ -12,6 +12,6 @@
 | 8 | Dashboards (Superset) | done |
 | 9 | Security verification | done |
 | 10 | Performance measurements | done |
-| 11 | Failure recovery, backup and restore | not started |
+| 11 | Failure recovery, backup and restore | done |
 | 12 | Local deployment | not started |
 | 13 | Portfolio documentation | not started |

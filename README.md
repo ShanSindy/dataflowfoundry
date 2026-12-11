@@ -30,6 +30,7 @@ docker compose run --rm dev sh scripts/verify.sh      # every quality gate
 - [Orchestration](docs/orchestration.md)
 - [Dashboards](docs/dashboards.md)
 - [Performance](docs/performance.md)
+- [Recovery, backup and restore](docs/recovery.md)
 
 ## AI-assisted engineering
 

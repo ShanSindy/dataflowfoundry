@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import json
 import shutil
@@ -270,3 +271,21 @@ def test_two_runs_at_once_load_the_delivery_exactly_once(clean_db, inbox, tmp_pa
         thread.join(timeout=60)
     assert sorted(outcomes) == ["already_loaded", "loaded"]
     assert query("SELECT count(*) = count(DISTINCT region_id) FROM staging.regions") == [(True,)]
+
+
+def test_running_out_of_space_fails_cleanly_and_can_be_retried(
+    clean_db, inbox, tmp_path, monkeypatch
+):
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    day = sorted(p.name for p in inbox.iterdir() if p.name[0].isdigit())[0]
+    settings, data = db_settings("ingest"), tmp_path / "data"
+    monkeypatch.setattr(load.pq, "write_table", full)  # the last write before the commit
+    failed = load.process_delivery(settings, inbox, data, day)
+    assert (failed["outcome"], failed["failure_class"]) == ("failed", "storage_error")
+    assert set(staging_counts().values()) == {0}  # nothing half loaded
+    assert query("SELECT count(*) FROM ops.run WHERE finished_at IS NULL") == [(0,)]
+    assert list(data.glob("*/.building-*")) == []  # and no partial folder left to fill the disk
+    monkeypatch.undo()
+    assert load.process_delivery(settings, inbox, data, day)["outcome"] == "loaded"
