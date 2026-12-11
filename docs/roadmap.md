@@ -8,7 +8,7 @@
 | 4 | Validation and quarantine | done |
 | 5 | Dimensional warehouse (dbt) | done |
 | 6 | Business metrics and reconciliation | done |
-| 7 | Orchestration (Airflow) | not started |
+| 7 | Orchestration (Airflow) | done |
 | 8 | Dashboards (Superset) | not started |
 | 9 | Security verification | not started |
 | 10 | Performance measurements | not started |

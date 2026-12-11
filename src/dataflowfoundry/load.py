@@ -308,6 +308,10 @@ def process_delivery(
                 error = DeliveryError("database_error", f"SQLSTATE {caught.sqlstate or 'none'}")
             _record_failure(conn, delivery_id, delivery, error)
             summary.update(outcome="failed", failure_class=error.failure_class, detail=error.detail)
+        if summary["outcome"] == "already_loaded":
+            # Nothing happened. Keeping a row per delivery per daily run would grow without limit.
+            conn.execute("DELETE FROM ops.run WHERE run_id = %s", (run_id[0],))
+            return summary
         conn.execute(
             "UPDATE ops.run SET finished_at = clock_timestamp(), outcome = %s, failure_class = %s,"
             " detail = %s WHERE run_id = %s",
@@ -320,10 +324,14 @@ def pending_deliveries(inbox: Path) -> list[str]:
     return sorted(p.name for p in inbox.iterdir() if p.is_dir() and p.name[0] not in "._")
 
 
-def process_inbox(settings: DbSettings, inbox: Path, data_root: Path) -> list[dict[str, Any]]:
+def process_inbox(
+    settings: DbSettings, inbox: Path, data_root: Path, *, through: str | None = None
+) -> list[dict[str, Any]]:
     """Load deliveries in date order. Later ones depend on earlier ones, so stop at a failure."""
     results = []
     for delivery_id in pending_deliveries(inbox):
+        if through and delivery_id[:10] > through:
+            continue
         results.append(process_delivery(settings, inbox, data_root, delivery_id))
         if results[-1]["outcome"] == "failed":
             break

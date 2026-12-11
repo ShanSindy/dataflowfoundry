@@ -3,16 +3,37 @@
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
+import psycopg
 
 from dataflowfoundry.config import ConfigError, db_settings
 from dataflowfoundry.data_dictionary import render
+from dataflowfoundry.db import connect
 from dataflowfoundry.generator import PROFILES, generate
-from dataflowfoundry.load import process_delivery, process_inbox
+from dataflowfoundry.load import pending_deliveries, process_delivery, process_inbox
 from dataflowfoundry.migrate import migrate
+from dataflowfoundry.rawstore import DeliveryError, read_delivery
 from dataflowfoundry.reconcile import reconcile
 from dataflowfoundry.transform import TransformError, transform
+
+TEMPORARY = 75  # EX_TEMPFAIL: worth retrying
+
+
+def _check_source(args: argparse.Namespace) -> object:
+    names = pending_deliveries(args.inbox)
+    failed = []
+    for name in names:
+        try:
+            read_delivery(args.inbox, name)
+        except DeliveryError as error:
+            failed.append(
+                {"delivery_id": name, "failure_class": error.failure_class, "detail": error.detail}
+            )
+    return {"deliveries": len(names), "failed": failed}
 
 
 def _generate(args: argparse.Namespace) -> object:
@@ -32,7 +53,7 @@ def _ingest(args: argparse.Namespace) -> object:
             )
         ]
     else:
-        results = process_inbox(settings, args.inbox, args.data)
+        results = process_inbox(settings, args.inbox, args.data, through=args.through)
     failed = [r for r in results if r["outcome"] == "failed"]
     totals = {
         key: sum(r.get(key, 0) for r in results)
@@ -47,12 +68,39 @@ def _ingest(args: argparse.Namespace) -> object:
     }
 
 
+def _record_step(step: str, started: datetime, outcome: str, detail: str | None) -> None:
+    try:
+        with connect(db_settings("ingest")) as conn:
+            conn.execute(
+                "INSERT INTO ops.step (step, started_at, outcome, detail) VALUES (%s, %s, %s, %s)",
+                (step, started, outcome, detail),
+            )
+    except psycopg.Error:
+        print("warning: step history could not be recorded", file=sys.stderr)
+
+
+def _recorded(step: str, action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Keep a history of builds and reconciliations for the data operations dashboard."""
+    started = datetime.now(UTC)
+    outcome, detail = "failed", None
+    try:
+        result = action()
+        outcome = "failed" if result.get("failed") else "ok"
+        detail = ", ".join(result.get("failed", [])) or None
+        return result
+    except TransformError as error:
+        detail = str(error)[:500]
+        raise
+    finally:
+        _record_step(step, started, outcome, detail)
+
+
 def _transform(args: argparse.Namespace) -> object:
-    return transform(full_refresh=args.full_refresh)
+    return _recorded("transform", lambda: transform(full_refresh=args.full_refresh))
 
 
 def _reconcile(args: argparse.Namespace) -> object:
-    return reconcile(args.data)
+    return _recorded("reconcile", lambda: reconcile(args.data))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -66,6 +114,10 @@ def _parser() -> argparse.ArgumentParser:
     gen.add_argument("--defects", action="store_true", help="add invalid rows with an answer key")
     gen.set_defaults(run=_generate)
 
+    source = commands.add_parser("check-source", help="verify every delivery against its manifest")
+    source.add_argument("--inbox", type=Path, required=True)
+    source.set_defaults(run=_check_source)
+
     mig = commands.add_parser("migrate", help="apply database migrations")
     mig.set_defaults(run=_migrate)
 
@@ -73,6 +125,7 @@ def _parser() -> argparse.ArgumentParser:
     ingest.add_argument("--inbox", type=Path, required=True)
     ingest.add_argument("--data", type=Path, required=True, help="raw, validated, quarantine root")
     ingest.add_argument("--delivery", help="one delivery; default is every one in date order")
+    ingest.add_argument("--through", help="ignore deliveries dated after this YYYY-MM-DD")
     ingest.add_argument(
         "--reprocess", action="store_true", help="rebuild one delivery from its raw copy"
     )
@@ -98,11 +151,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         result = args.run(args)
+    except psycopg.OperationalError as error:
+        print(f"error: temporary database problem ({type(error).__name__})", file=sys.stderr)
+        return TEMPORARY
     except TransformError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    except (FileExistsError, FileNotFoundError, ConfigError) as error:
+    except (OSError, ConfigError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     print(json.dumps(result))
-    return 1 if isinstance(result, dict) and result.get("failed") else 0
+    failed = result.get("failed") if isinstance(result, dict) else None
+    if not failed:
+        return 0
+    transient = all(
+        isinstance(f, dict) and f.get("failure_class") == "database_error" for f in failed
+    )
+    return TEMPORARY if transient else 1

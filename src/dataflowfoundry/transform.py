@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -22,7 +23,8 @@ class TransformError(Exception):
 
 def transform(*, full_refresh: bool = False) -> dict[str, Any]:
     settings = db_settings("transform")
-    dbt = shutil.which("dbt")
+    beside = Path(sys.executable).with_name("dbt")  # the same virtualenv as this process
+    dbt = str(beside) if beside.exists() else shutil.which("dbt")
     if dbt is None:
         raise TransformError("dbt is not installed")
     with tempfile.TemporaryDirectory() as work, connect(settings, autocommit=True) as lock:

@@ -1,5 +1,7 @@
 """Create missing local secret files. Existing files are never changed or printed."""
 
+import base64
+import os
 import secrets
 from pathlib import Path
 
@@ -9,6 +11,13 @@ NAMES = (
     "db_ingest_password",
     "db_transform_password",
     "db_bi_password",
+    "db_airflow_password",
+    "db_superset_password",
+    "airflow_admin_password",
+    "airflow_jwt_secret",
+    "airflow_fernet_key",
+    "superset_admin_password",
+    "superset_secret_key",
 )
 
 
@@ -20,7 +29,10 @@ def main() -> None:
         if path.exists():
             print(f"kept    {name}")
             continue
-        path.write_bytes(secrets.token_urlsafe(32).encode())
+        if name == "airflow_fernet_key":  # Fernet needs exactly 32 bytes, base64 encoded
+            path.write_bytes(base64.urlsafe_b64encode(os.urandom(32)))
+        else:
+            path.write_bytes(secrets.token_urlsafe(32).encode())
         print(f"created {name}")
 
 

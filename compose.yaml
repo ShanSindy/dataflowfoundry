@@ -7,7 +7,8 @@ x-postgres: &postgres
     POSTGRES_DB: dff
     POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
     POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
-  secrets: [db_admin_password, db_migrator_password, db_ingest_password, db_transform_password, db_bi_password]
+  secrets: [db_admin_password, db_migrator_password, db_ingest_password, db_transform_password,
+            db_bi_password, db_airflow_password, db_superset_password]
   healthcheck:
     test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "dff_admin", "-d", "dff"]
     interval: 3s
@@ -18,7 +19,91 @@ x-postgres: &postgres
   cpus: ${DFF_CPUS:-2}
   networks: [data]
 
+x-pipeline: &pipeline
+  build: { context: ., dockerfile: docker/Dockerfile, target: runtime }
+  image: dataflowfoundry-pipeline
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [data]
+  mem_limit: 2g
+  cpus: ${DFF_CPUS:-2}
+
+x-airflow: &airflow
+  build: { context: ., dockerfile: docker/airflow/Dockerfile }
+  image: dataflowfoundry-airflow
+  profiles: [orchestration]
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: "2"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /tmp/passwords.json
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api:8080/execution/
+    AIRFLOW__USAGE_DATA_COLLECTION__ENABLED: "False"
+    DFF_DB_HOST: db
+  secrets: [db_airflow_password, airflow_jwt_secret, airflow_fernet_key,
+            db_migrator_password, db_ingest_password, db_transform_password]
+  volumes:
+    - data:/data
+    - airflow_logs:/opt/airflow/logs
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [data]
+  mem_limit: 2g
+  cpus: ${DFF_CPUS:-2}
+  restart: unless-stopped
+
 services:
+  migrate:
+    <<: *pipeline
+    command: ["migrate"]
+    depends_on:
+      db: { condition: service_healthy }
+    secrets: [db_migrator_password]
+
+  pipeline:
+    <<: *pipeline
+    profiles: [tools]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    secrets: [db_ingest_password, db_transform_password]
+    volumes: ["data:/data"]
+
+  airflow-init:
+    <<: *airflow
+    restart: "no"
+    command: ["db", "migrate"]
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  airflow-api:
+    <<: *airflow
+    command: ["api-server"]
+    secrets: [db_airflow_password, airflow_jwt_secret, airflow_fernet_key, airflow_admin_password]
+    ports: ["127.0.0.1:8189:8080"]
+    networks: [data, edge]
+    depends_on:
+      airflow-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v2/monitor/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  airflow-scheduler:
+    <<: *airflow
+    command: ["scheduler"]
+    depends_on:
+      airflow-api: { condition: service_healthy }
+
+  airflow-dag-processor:
+    <<: *airflow
+    command: ["dag-processor"]
+    depends_on:
+      airflow-init: { condition: service_completed_successfully }
+
   db:
     <<: *postgres
     volumes:
@@ -42,7 +127,8 @@ services:
     environment:
       DFF_DB_HOST: testdb
       COVERAGE_FILE: /tmp/.coverage
-    secrets: [db_admin_password, db_migrator_password, db_ingest_password, db_transform_password, db_bi_password]
+    secrets: [db_admin_password, db_migrator_password, db_ingest_password, db_transform_password,
+              db_bi_password, db_airflow_password, db_superset_password]
     volumes: [".:/app"]
     networks: [data, tools]
     cpus: ${DFF_CPUS:-2}
@@ -54,10 +140,18 @@ secrets:
   db_ingest_password: { file: ./secrets/db_ingest_password }
   db_transform_password: { file: ./secrets/db_transform_password }
   db_bi_password: { file: ./secrets/db_bi_password }
+  db_airflow_password: { file: ./secrets/db_airflow_password }
+  db_superset_password: { file: ./secrets/db_superset_password }
+  airflow_admin_password: { file: ./secrets/airflow_admin_password }
+  airflow_jwt_secret: { file: ./secrets/airflow_jwt_secret }
+  airflow_fernet_key: { file: ./secrets/airflow_fernet_key }
 
 networks:
   data: { internal: true }
   tools: {}
+  edge: {}
 
 volumes:
   pgdata: {}
+  data: {}
+  airflow_logs: {}

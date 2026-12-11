@@ -48,4 +48,5 @@ quantity and money identities, non-overlapping product versions, a snapshot for 
 snapshot equal to the sum of movements, and mart totals equal to fact totals. A failing check fails
 the build. Models already built before the failure stay replaced; there is no blue/green publish.
 
-`dff reconcile` additionally recomputes nine totals from the validated Parquet files in Python.
+`dff reconcile` additionally recomputes nine totals from the validated Parquet files in Python, and
+checks that the files still hold the number of rows recorded as accepted.

@@ -141,6 +141,8 @@ def test_running_again_adds_nothing(clean_db, inbox, tmp_path):
     before = staging_counts()
     again = load.process_inbox(db_settings("ingest"), inbox, tmp_path)
     assert {r["outcome"] for r in again} == {"already_loaded"}
+    # A scheduled run repeats daily, so finding nothing new must not grow the history.
+    assert query("SELECT count(*) FROM ops.run") == [(14,)]
     run(inbox, tmp_path, "2026-01-03", reprocess=True)
     assert staging_counts() == before
 

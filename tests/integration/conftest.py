@@ -17,6 +17,6 @@ def clean_db(migrated):
     settings = db_settings("migrator")
     assert settings.host == "testdb", "integration tests refuse to run outside the test server"
     tables = [f"staging.{e.name}" for e in ENTITIES]
-    tables += ["ops.rejection", "ops.delivery_file", "ops.delivery", "ops.run"]
+    tables += ["ops.rejection", "ops.delivery_file", "ops.delivery", "ops.run", "ops.step"]
     with connect(settings) as conn:
         conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY")
