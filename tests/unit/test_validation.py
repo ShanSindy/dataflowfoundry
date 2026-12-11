@@ -106,3 +106,23 @@ def test_bad_json_line_and_unexpected_json_field_are_row_errors(tmp_path):
     path.write_text('{"return_id": \n[1]\n{"surprise": 1}\n')
     rows = list(read_rows(BY_NAME["returns"], path))
     assert [r.rule for _, r in rows] == ["bad_json", "bad_json", "unexpected_fields"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["[" * 60_000, '{"quantity": ' + "9" * 10_000 + "}"],
+    ids=["deeply-nested", "enormous-integer"],
+)
+def test_hostile_json_is_a_rejected_row_not_a_crash(tmp_path, line):
+    path = tmp_path / "returns.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    ((number, error),) = list(read_rows(BY_NAME["returns"], path))
+    assert number == 1
+    assert isinstance(error, RowError) and error.rule == "bad_json"
+
+
+def test_a_line_longer_than_the_limit_fails_the_file_without_being_loaded_whole(tmp_path):
+    path = tmp_path / "returns.jsonl"
+    path.write_text('{"return_id": "' + "a" * 70_000 + '"}\n', encoding="utf-8")
+    with pytest.raises(FileError, match="line 1 is longer"):
+        list(read_rows(BY_NAME["returns"], path))

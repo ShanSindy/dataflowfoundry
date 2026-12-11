@@ -29,6 +29,12 @@ GRANT USAGE ON SCHEMA marts TO dff_bi;
 ALTER DEFAULT PRIVILEGES FOR ROLE dff_transform IN SCHEMA marts GRANT SELECT ON TABLES TO dff_bi;
 ALTER ROLE dff_bi SET default_transaction_read_only = on;
 ALTER ROLE dff_bi SET statement_timeout = '60s';
+-- Typed queries reach the database through this login, so bound what one can consume.
+ALTER ROLE dff_bi CONNECTION LIMIT 20;
+ALTER ROLE dff_bi SET temp_file_limit = '1GB';
+
+-- No application login needs the maintenance database.
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
 
 -- The orchestration and BI tools keep their own state in separate databases.
 CREATE ROLE airflow LOGIN PASSWORD :'airflow_pw';

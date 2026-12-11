@@ -1,7 +1,8 @@
 name: dataflowfoundry
 
 x-postgres: &postgres
-  image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  build: { context: docker/db }
+  image: dataflowfoundry-db
   environment:
     POSTGRES_USER: dff_admin
     POSTGRES_DB: dff
@@ -15,8 +16,11 @@ x-postgres: &postgres
     timeout: 3s
     retries: 30
   security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID] # entrypoint, before it drops to postgres
   mem_limit: 2g
   cpus: ${DFF_CPUS:-2}
+  pids_limit: 512
   networks: [data]
 
 x-pipeline: &pipeline
@@ -27,6 +31,7 @@ x-pipeline: &pipeline
   networks: [data]
   mem_limit: 2g
   cpus: ${DFF_CPUS:-2}
+  pids_limit: 512
 
 x-airflow: &airflow
   build: { context: ., dockerfile: docker/airflow/Dockerfile }
@@ -52,6 +57,7 @@ x-airflow: &airflow
   networks: [data]
   mem_limit: 2g
   cpus: ${DFF_CPUS:-2}
+  pids_limit: 512
   restart: unless-stopped
 
 x-superset: &superset
@@ -62,6 +68,7 @@ x-superset: &superset
   cap_drop: [ALL]
   mem_limit: 2g
   cpus: ${DFF_CPUS:-2}
+  pids_limit: 512
 
 services:
   superset-init:
@@ -77,16 +84,34 @@ services:
     environment:
       SERVER_WORKER_AMOUNT: "2"
     secrets: [db_superset_password, superset_secret_key]
-    ports: ["127.0.0.1:8188:8088"]
-    networks: [data, edge]
+    networks: [data, web]
     restart: unless-stopped
     depends_on:
       superset-init: { condition: service_completed_successfully }
+      gateway: { condition: service_started }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8088/health"]
       interval: 10s
       timeout: 5s
       retries: 30
+
+  # The only service that publishes ports, and the only one with a route out. No secrets, no
+  # database network: it copies bytes to the two web interfaces.
+  gateway:
+    <<: *pipeline
+    profiles: [orchestration, bi]
+    entrypoint: ["python", "-m", "dataflowfoundry.forward"]
+    command: ["8188:superset:8088", "8189:airflow-api:8080"]
+    ports: ["127.0.0.1:8188:8188", "127.0.0.1:8189:8189"]
+    networks: [web, edge]
+    mem_limit: 128m
+    read_only: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8188), 3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   migrate:
     <<: *pipeline
@@ -115,10 +140,10 @@ services:
     <<: *airflow
     command: ["api-server"]
     secrets: [db_airflow_password, airflow_jwt_secret, airflow_fernet_key, airflow_admin_password]
-    ports: ["127.0.0.1:8189:8080"]
-    networks: [data, edge]
+    networks: [data, web]
     depends_on:
       airflow-init: { condition: service_completed_successfully }
+      gateway: { condition: service_started }
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/v2/monitor/health"]
       interval: 10s
@@ -184,6 +209,7 @@ secrets:
 networks:
   data: { internal: true }
   tools: {}
+  web: { internal: true }
   edge: {}
 
 volumes:

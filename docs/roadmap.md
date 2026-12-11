@@ -10,7 +10,7 @@
 | 6 | Business metrics and reconciliation | done |
 | 7 | Orchestration (Airflow) | done |
 | 8 | Dashboards (Superset) | done |
-| 9 | Security verification | not started |
+| 9 | Security verification | done |
 | 10 | Performance measurements | not started |
 | 11 | Failure recovery, backup and restore | not started |
 | 12 | Local deployment | not started |

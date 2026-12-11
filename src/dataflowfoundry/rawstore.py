@@ -13,6 +13,7 @@ from pathlib import Path
 from dataflowfoundry.contracts import CONTRACT_VERSION, ENTITIES
 
 MAX_FILE_BYTES = 1_000_000_000
+MAX_MANIFEST_BYTES = 1_000_000
 # A business date, optionally with a suffix for a correction sent later for the same date.
 _DELIVERY_ID = re.compile(r"(\d{4}-\d{2}-\d{2})(-[a-z0-9]{1,16})?")
 _FILENAMES = {entity.filename for entity in ENTITIES}
@@ -76,7 +77,7 @@ def _manifest_files(manifest: object, delivery_id: str) -> tuple[SourceFile, ...
             SourceFile(str(f["name"]), str(f["sha256"]), int(f["bytes"]), int(f["rows"]))
             for f in manifest["files"]
         )
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise bad("file list is malformed") from None
     names = [f.name for f in files]
     if not files or len(set(names)) != len(names):
@@ -95,9 +96,11 @@ def read_delivery(inbox: Path, delivery_id: str, folder: Path | None = None) -> 
     manifest_path = path / "manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise DeliveryError("manifest_error", "manifest.json is missing")
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise DeliveryError("manifest_error", "manifest.json is larger than the limit")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):  # not UTF-8, not JSON, or built to exhaust the parser
         raise DeliveryError("manifest_error", "manifest.json is not valid JSON") from None
     files = _manifest_files(manifest, delivery_id)
     unlisted = {p.name for p in path.iterdir()} - {f.name for f in files} - {"manifest.json"}

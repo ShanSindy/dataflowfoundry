@@ -116,3 +116,25 @@ def test_symbolic_links_are_not_followed(inbox, tmp_path):
     (inbox / DAY / "orders.csv").unlink()
     (inbox / DAY / "orders.csv").symlink_to(outside)
     assert failure(inbox) == "invalid_source"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[" * 100_000,
+        '{"delivery_id": "2026-01-02", "contract_version": 1,'
+        ' "files": [{"name": "orders.csv", "sha256": "x", "bytes": 1, "rows": Infinity}]}',
+    ],
+    ids=["deeply-nested", "infinite-number"],
+)
+def test_a_hostile_manifest_is_a_manifest_error_not_a_crash(inbox, text):
+    (inbox / DAY / "manifest.json").write_text(text)
+    with pytest.raises(DeliveryError) as error:
+        read_delivery(inbox, DAY)
+    assert error.value.failure_class == "manifest_error"
+
+
+def test_an_oversized_manifest_is_refused_even_if_it_is_otherwise_valid(inbox):
+    path = inbox / DAY / "manifest.json"
+    path.write_text(" " * 1_100_000 + path.read_text())
+    assert failure(inbox) == "manifest_error"

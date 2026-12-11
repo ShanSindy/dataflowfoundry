@@ -22,7 +22,7 @@ docker compose run --rm dev sh scripts/verify.sh      # every quality gate
 - [Architecture](docs/architecture.md)
 - [Decisions](docs/decisions/)
 - [Conventions, data provenance and secrets](docs/conventions.md)
-- [Threat model](docs/threat-model.md)
+- [Threat model](docs/threat-model.md) and [security assessment](docs/security.md)
 - [Roadmap](docs/roadmap.md)
 - [Synthetic data](docs/synthetic-data.md) and [data dictionary](docs/data-dictionary.md)
 - [Data quality rules](docs/data-quality.md)

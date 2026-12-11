@@ -17,6 +17,7 @@ from dataflowfoundry.money import parse_cents
 
 MAX_INT = 2_000_000_000
 MAX_TEXT = 200
+MAX_LINE = 65_536  # characters; a contract record is a few hundred
 _ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
 _INTEGER = re.compile(r"-?\d{1,12}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -141,10 +142,13 @@ def read_rows(entity: Entity, path: Path) -> Iterator[tuple[int, dict[str, Any] 
                     else:
                         yield reader.line_num, dict(zip(header, values, strict=True))
                 return
-            for number, line in enumerate(handle, start=1):
+            lines = iter(lambda: handle.readline(MAX_LINE + 1), "")
+            for number, line in enumerate(lines, start=1):
+                if len(line) > MAX_LINE:
+                    raise FileError(f"{path.name}: line {number} is longer than {MAX_LINE}")
                 try:
                     row = json.loads(line)
-                except json.JSONDecodeError:
+                except (ValueError, RecursionError):
                     row = None
                 if not isinstance(row, dict):
                     yield number, RowError("bad_json", "line is not a JSON object")
