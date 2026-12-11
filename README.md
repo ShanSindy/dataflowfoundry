@@ -54,7 +54,7 @@ Quality gates: `docker compose run --rm dev sh scripts/verify.sh`
 | Design | [Architecture and lineage](docs/architecture.md), [decisions](docs/decisions/), [threat model](docs/threat-model.md) |
 | Data | [Synthetic data](docs/synthetic-data.md), [data dictionary](docs/data-dictionary.md), [quality rules](docs/data-quality.md), [warehouse model](docs/warehouse.md), [metrics](docs/metrics.md) |
 | Running | [Operations](docs/operations.md), [orchestration](docs/orchestration.md), [dashboards](docs/dashboards.md), [recovery](docs/recovery.md) |
-| Assessment | [Security](docs/security.md), [performance](docs/performance.md), [limitations](docs/limitations.md) |
+| Assessment | [Security](docs/security.md), [performance](docs/performance.md), [integrated verification](docs/verification.md), [limitations](docs/limitations.md) |
 | Project | [Demonstration](docs/demo.md), [handoff](docs/handoff.md), [roadmap](docs/roadmap.md), [conventions](docs/conventions.md), [interview notes](docs/interview-notes.md) |
 
 ## AI-assisted engineering
