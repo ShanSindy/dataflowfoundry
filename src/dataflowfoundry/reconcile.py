@@ -8,53 +8,68 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.contracts import BY_NAME
 from dataflowfoundry.db import connect
 
-Rows = list[dict[str, Any]]
 
+def latest(
+    data: Path, deliveries: Iterable[str], entity: str, columns: tuple[str, ...]
+) -> pa.Table:
+    """The current version of every record: newest `updated_at`, first delivery on a tie.
 
-def _latest(data: Path, deliveries: Iterable[str], entity: str) -> Rows:
-    columns = BY_NAME[entity].key
-    current: dict[tuple[Any, ...], dict[str, Any]] = {}
-    for delivery_id in deliveries:
+    Stays columnar and reads only what is asked for, so memory grows slowly with the data.
+    """
+    keys = list(BY_NAME[entity].key)
+    wanted = [*keys, "updated_at", *columns]
+    tables = []
+    for number, delivery_id in enumerate(deliveries):
         path = data / "validated" / delivery_id / f"{entity}.parquet"
-        if not path.exists():
-            continue
-        for row in pq.read_table(path).to_pylist():
-            key = tuple(row[c] for c in columns)
-            if key not in current or row["updated_at"] > current[key]["updated_at"]:
-                current[key] = row
-    return list(current.values())
+        if path.exists():
+            table = pq.read_table(path, columns=wanted)
+            tables.append(table.append_column("_delivery", pa.repeat(number, table.num_rows)))
+    if not tables:
+        return pa.table({name: pa.array([], pa.null()) for name in wanted})
+    versions = pa.concat_tables(tables, promote_options="permissive")
+    order = [(key, "ascending") for key in keys]
+    order += [("updated_at", "descending"), ("_delivery", "ascending")]
+    versions = versions.sort_by(order)
+    versions = versions.append_column("_row", pa.array(range(versions.num_rows), pa.int64()))
+    first = versions.group_by(keys).aggregate([("_row", "min")])["_row_min"]
+    return versions.take(first).drop_columns(["_row", "_delivery"])
+
+
+def _total(values: Any) -> int:
+    return int(pc.sum(values).as_py() or 0)
 
 
 def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
-    orders = _latest(data, deliveries, "orders")
-    cancelled = {o["order_id"] for o in orders if o["status"] == "cancelled"}
-    sold = [i for i in _latest(data, deliveries, "order_items") if i["order_id"] not in cancelled]
-    returns = _latest(data, deliveries, "returns")
-    shipments = _latest(data, deliveries, "shipments")
-    snapshots = _latest(data, deliveries, "inventory_snapshots")
+    def current(entity: str, *columns: str) -> pa.Table:
+        return latest(data, deliveries, entity, columns)
+
+    orders = current("orders", "status")
+    cancelled = orders.filter(pc.equal(orders["status"], "cancelled"))["order_id"]
+    items = current("order_items", "quantity", "unit_price_cents", "discount_amount_cents")
+    sold = items.filter(pc.invert(pc.is_in(items["order_id"], value_set=cancelled)))
+    gross = pc.multiply(sold["unit_price_cents"].cast(pa.int64()), sold["quantity"])
+    returns = current("returns", "refund_amount_cents", "quantity")
+    shipments = current("shipments", "delivered_at", "promised_delivery_date")
+    delivered_on = shipments["delivered_at"].cast(pa.date32())
+    late = pc.greater(delivered_on, shipments["promised_delivery_date"])
     return {
-        "orders": len(orders) - len(cancelled),
-        "units_ordered": sum(i["quantity"] for i in sold),
-        "net_sales_cents": sum(
-            i["unit_price_cents"] * i["quantity"] - i["discount_amount_cents"] for i in sold
-        ),
-        "refund_cents": sum(r["refund_amount_cents"] for r in returns),
-        "returned_units": sum(r["quantity"] for r in returns),
-        "shipped_units": sum(i["quantity"] for i in _latest(data, deliveries, "shipment_items")),
-        "late_shipments": sum(
-            bool(s["delivered_at"]) and s["delivered_at"].date() > s["promised_delivery_date"]
-            for s in shipments
-        ),
-        "stockout_days": sum(s["on_hand"] == 0 for s in snapshots),
-        "stock_units_moved": sum(
-            m["quantity"] for m in _latest(data, deliveries, "inventory_movements")
-        ),
+        "orders": orders.num_rows - len(cancelled),
+        "units_ordered": _total(sold["quantity"]),
+        "net_sales_cents": _total(pc.subtract(gross, sold["discount_amount_cents"])),
+        "refund_cents": _total(returns["refund_amount_cents"]),
+        "returned_units": _total(returns["quantity"]),
+        "shipped_units": _total(current("shipment_items", "quantity")["quantity"]),
+        "late_shipments": _total(late),
+        "stockout_days": _total(pc.equal(current("inventory_snapshots", "on_hand")["on_hand"], 0)),
+        "stock_units_moved": _total(current("inventory_movements", "quantity")["quantity"]),
     }
 
 
