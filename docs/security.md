@@ -22,8 +22,8 @@ project makes no claim of regulatory compliance or production readiness.
 | Web APIs refuse anonymous requests and wrong passwords | `scripts/check_deployment.py` |
 | No secret value appears in container environment settings, command lines or logs | `scripts/check_deployment.py` |
 
-`check_deployment.py` runs on the host against the started stack. CI does not start Airflow or
-Superset, so run it after changing `compose.yaml` or an image.
+`check_deployment.py` runs on the host against the started stack. CI does not run it, so run it
+after changing `compose.yaml` or an image.
 
 ### Why there is a gateway
 

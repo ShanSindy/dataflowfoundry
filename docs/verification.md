@@ -42,9 +42,13 @@ The backup was 273 MB. Timings are single measurements on one machine.
 
 A further launch failed before running any check because the script was given a wrong clone path.
 
-Neither product defect was visible in CI or in a long-running development deployment. CI does not
-start the full stack, so repeat this kind of run after changing `compose.yaml`, an image or the
-warehouse models.
+Neither product defect was visible in CI or in a long-running development deployment at the time. CI
+now has a second job for this, `python scripts/smoke.py`: it starts from empty volumes, checks that
+Superset provisions all five dashboards, runs the DAG once on a small dataset, checks that every
+chart query returns data and that build history is current, and repeats the load to show totals do
+not change. Removing the warehouse setup step makes it fail with the original clean-start error. It
+does not render dashboards or run the Airflow scheduler, so still repeat the full run after changing
+`compose.yaml`, an image or the warehouse models.
 
 The verification script drives a local Chrome and is kept with the maintainer's local evidence, not
 in this repository. It was run by the same author as the code; it is not an independent review.

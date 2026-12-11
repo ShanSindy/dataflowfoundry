@@ -16,7 +16,8 @@ Nothing is deployed anywhere except this machine, and the project has cost nothi
 1. Branch from `main`; write the failing test first.
 2. `docker compose run --rm dev sh scripts/verify.sh`.
 3. After changing `compose.yaml` or an image, also run `python scripts/check_deployment.py`; after
-   changing recovery behaviour, `python scripts/drills.py --out drills.json`. CI runs neither.
+   changing recovery behaviour, `python scripts/drills.py --out drills.json`. CI runs neither; it does
+   run `python scripts/smoke.py` (clean start and one pipeline run), which you can run locally too.
 4. Open a pull request; merge with a standard merge commit once CI passes.
 
 ## Decisions only the maintainer can make
