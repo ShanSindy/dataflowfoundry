@@ -15,7 +15,7 @@ x-postgres: &postgres
     retries: 30
   security_opt: ["no-new-privileges:true"]
   mem_limit: 2g
-  cpus: 4
+  cpus: ${DFF_CPUS:-2}
   networks: [data]
 
 services:
@@ -45,7 +45,7 @@ services:
     secrets: [db_admin_password, db_migrator_password, db_ingest_password, db_transform_password, db_bi_password]
     volumes: [".:/app"]
     networks: [data, tools]
-    cpus: 8
+    cpus: ${DFF_CPUS:-2}
     mem_limit: 4g
 
 secrets:
