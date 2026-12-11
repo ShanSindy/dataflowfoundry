@@ -1,0 +1,63 @@
+name: dataflowfoundry
+
+x-postgres: &postgres
+  image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  environment:
+    POSTGRES_USER: dff_admin
+    POSTGRES_DB: dff
+    POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+  secrets: [db_admin_password, db_migrator_password, db_ingest_password, db_transform_password, db_bi_password]
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "dff_admin", "-d", "dff"]
+    interval: 3s
+    timeout: 3s
+    retries: 30
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 2g
+  cpus: ${DFF_CPUS:-2}
+  networks: [data]
+
+services:
+  db:
+    <<: *postgres
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./docker/db/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
+    restart: unless-stopped
+
+  testdb:
+    <<: *postgres
+    profiles: [test]
+    tmpfs: [/var/lib/postgresql]
+    volumes:
+      - ./docker/db/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
+
+  dev:
+    profiles: [test]
+    build: { context: ., dockerfile: docker/Dockerfile, target: dev }
+    image: dataflowfoundry-dev
+    depends_on:
+      testdb: { condition: service_healthy }
+    environment:
+      DFF_DB_HOST: testdb
+      COVERAGE_FILE: /tmp/.coverage
+    secrets: [db_admin_password, db_migrator_password, db_ingest_password, db_transform_password, db_bi_password]
+    volumes: [".:/app"]
+    networks: [data, tools]
+    cpus: ${DFF_CPUS:-2}
+    mem_limit: 4g
+
+secrets:
+  db_admin_password: { file: ./secrets/db_admin_password }
+  db_migrator_password: { file: ./secrets/db_migrator_password }
+  db_ingest_password: { file: ./secrets/db_ingest_password }
+  db_transform_password: { file: ./secrets/db_transform_password }
+  db_bi_password: { file: ./secrets/db_bi_password }
+
+networks:
+  data: { internal: true }
+  tools: {}
+
+volumes:
+  pgdata: {}

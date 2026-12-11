@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Secret scan
+        run: python3 scripts/check_secrets.py
+      - name: Throwaway local secrets
+        run: python3 scripts/init_secrets.py && chmod 644 secrets/*
+      - name: All gates
+        run: |
+          docker compose --profile test build dev
+          docker compose run --rm dev sh scripts/verify.sh

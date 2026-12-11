@@ -1,0 +1,19 @@
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONPATH=/app/src
+RUN useradd --uid 10001 --create-home dff
+WORKDIR /app
+COPY requirements/runtime.txt /tmp/runtime.txt
+RUN pip install --require-hashes -r /tmp/runtime.txt
+
+FROM base AS dev
+COPY requirements/dev.txt /tmp/dev.txt
+RUN pip install --require-hashes -r /tmp/dev.txt
+USER dff
+
+FROM base AS runtime
+COPY src ./src
+COPY migrations ./migrations
+RUN mkdir -p /data && chown dff:dff /data
+USER dff
+ENTRYPOINT ["python", "-m", "dataflowfoundry"]
