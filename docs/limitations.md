@@ -12,7 +12,7 @@ ready, and no compliance claim of any kind.
 | Warehouse | A failed data test leaves already-built marts replaced | Build into a shadow schema and swap |
 | Quality | Rules are code; changing a contract means a code change | Versioned contracts with migration rules |
 | Orchestration | No alerting; failures show in the UI only | A local notification on failure |
-| Dashboards | Not started or rendered in CI | A scheduled local smoke test |
+| Testing | CI does not start the full stack or render dashboards; [two defects](verification.md) were found only by running it | A scheduled clean-start smoke test |
 | Dashboards | Delay rate for recent weeks is biased low | Report by cohort once deliveries mature |
 | Security | No TLS; secrets are plain files; fixable advisories remain in upstream images | See [security.md](security.md) |
 | Backup | Manual, unencrypted, same disk | Schedule, encrypt and copy elsewhere |

@@ -13,5 +13,5 @@
 | 9 | Security verification | done |
 | 10 | Performance measurements | done |
 | 11 | Failure recovery, backup and restore | done |
-| 12 | Local deployment | not started |
-| 13 | Portfolio documentation | not started |
+| 12 | Local deployment | done |
+| 13 | Portfolio documentation | done |

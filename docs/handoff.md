@@ -10,7 +10,7 @@ deployed anywhere except this machine, and the project has cost nothing.
 | Start, stop, troubleshoot | [operations.md](operations.md) |
 | Show it to someone | [demo.md](demo.md) |
 | What is not good enough yet | [limitations.md](limitations.md) |
-| Evidence for claims | [security.md](security.md), [performance.md](performance.md), [recovery.md](recovery.md), [dashboards.md](dashboards.md) |
+| Evidence for claims | [security.md](security.md), [performance.md](performance.md), [recovery.md](recovery.md), [dashboards.md](dashboards.md), [verification.md](verification.md) |
 
 ## Changing it
 1. Branch from `main`; write the failing test first.
