@@ -25,6 +25,14 @@ covered by the warehouse tests and are present in every generated dataset.
 The disk-full case uses a tiny temporary filesystem so that no real disk is filled. It shows how the
 pipeline reacts to a failed write, not how PostgreSQL behaves when its own disk fills.
 
+## The computer sleeping during a run
+
+Observed once, unplanned, on 2026-12-10: Windows slept 34 seconds into `ingest` and woke 1 h 57 min
+later. The load process carried on and loaded all 150 deliveries, but Airflow's token for that
+attempt had expired, so the attempt was recorded as failed with a duration of 7,039 s. Airflow
+retried; the second attempt found everything loaded and took 1.7 s; the build and reconciliation
+then succeeded. No action was needed.
+
 ## What to do after a failure
 
 | Symptom | Action |
