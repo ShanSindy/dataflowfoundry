@@ -1,1 +1,11 @@
 psycopg2-binary>=2.9,<3
+
+# Security fixes for libraries in the upstream image, kept to releases within the same major
+# version (see docs/security.md).
+brotli==1.2.1
+certifi==2026.10.18
+cryptography==46.0.7
+mako==1.3.12
+pyasn1==0.6.4
+pyjwt==2.14.0
+urllib3==2.8.0
