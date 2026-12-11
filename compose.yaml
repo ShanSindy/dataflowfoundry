@@ -78,6 +78,16 @@ services:
     networks: [data]
     depends_on:
       db: { condition: service_healthy }
+      warehouse-init: { condition: service_completed_successfully }
+
+  # Superset reads the mart columns during setup, so they must exist before the first load.
+  warehouse-init:
+    <<: *pipeline
+    profiles: [bi]
+    command: ["init-warehouse"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    secrets: [db_transform_password]
 
   superset:
     <<: *superset
