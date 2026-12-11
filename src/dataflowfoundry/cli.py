@@ -11,6 +11,8 @@ from dataflowfoundry.data_dictionary import render
 from dataflowfoundry.generator import PROFILES, generate
 from dataflowfoundry.load import process_delivery, process_inbox
 from dataflowfoundry.migrate import migrate
+from dataflowfoundry.reconcile import reconcile
+from dataflowfoundry.transform import TransformError, transform
 
 
 def _generate(args: argparse.Namespace) -> object:
@@ -45,6 +47,14 @@ def _ingest(args: argparse.Namespace) -> object:
     }
 
 
+def _transform(args: argparse.Namespace) -> object:
+    return transform(full_refresh=args.full_refresh)
+
+
+def _reconcile(args: argparse.Namespace) -> object:
+    return reconcile(args.data)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="dff", description="DataFlowFoundry pipeline")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -68,6 +78,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     ingest.set_defaults(run=_ingest)
 
+    build = commands.add_parser("transform", help="build the warehouse and run its data tests")
+    build.add_argument("--full-refresh", action="store_true")
+    build.set_defaults(run=_transform)
+
+    check = commands.add_parser("reconcile", help="compare warehouse totals with validated files")
+    check.add_argument("--data", type=Path, required=True)
+    check.set_defaults(run=_reconcile)
+
     dictionary = commands.add_parser("data-dictionary", help="print the source data dictionary")
     dictionary.set_defaults(run=None)
     return parser
@@ -80,6 +98,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         result = args.run(args)
+    except TransformError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     except (FileExistsError, FileNotFoundError, ConfigError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

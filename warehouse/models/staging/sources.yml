@@ -1,0 +1,24 @@
+version: 2
+sources:
+  - name: staging
+    schema: staging
+    tables:
+      - { name: regions }
+      - { name: warehouses }
+      - { name: suppliers }
+      - { name: categories }
+      - { name: products }
+      - { name: customers }
+      - { name: orders }
+      - { name: order_items }
+      - { name: shipments }
+      - { name: shipment_items }
+      - { name: returns }
+      - { name: inventory_movements }
+      - { name: inventory_snapshots }
+  - name: ops
+    schema: ops
+    tables:
+      - { name: delivery }
+      - { name: run }
+      - { name: rejection }

@@ -14,6 +14,7 @@ USER dff
 FROM base AS runtime
 COPY src ./src
 COPY migrations ./migrations
+COPY warehouse ./warehouse
 RUN mkdir -p /data && chown dff:dff /data
 USER dff
 ENTRYPOINT ["python", "-m", "dataflowfoundry"]

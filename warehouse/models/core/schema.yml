@@ -1,0 +1,44 @@
+version: 2
+models:
+  - name: dim_date
+    columns:
+      - { name: date_day, data_tests: [unique, not_null] }
+  - name: dim_warehouse
+    columns:
+      - { name: warehouse_id, data_tests: [unique, not_null] }
+      - { name: region_id, data_tests: [not_null] }
+  - name: dim_customer
+    columns:
+      - { name: customer_id, data_tests: [unique, not_null] }
+  - name: dim_product
+    columns:
+      - { name: product_key, data_tests: [unique, not_null] }
+      - { name: unit_cost_cents, data_tests: [not_null] }
+  - name: fct_order_line
+    columns:
+      - name: customer_id
+        data_tests:
+          - relationships: { arguments: { to: ref('dim_customer'), field: customer_id } }
+      - name: product_key
+        data_tests:
+          - not_null
+          - relationships: { arguments: { to: ref('dim_product'), field: product_key } }
+      - name: warehouse_id
+        data_tests:
+          - relationships: { arguments: { to: ref('dim_warehouse'), field: warehouse_id } }
+      - name: order_status
+        data_tests:
+          - accepted_values:
+              arguments: { values: [placed, partially_shipped, shipped, cancelled] }
+  - name: fct_order_fulfillment
+    columns:
+      - { name: order_id, data_tests: [unique, not_null] }
+  - name: fct_shipment
+    columns:
+      - { name: shipment_id, data_tests: [unique, not_null] }
+  - name: fct_return
+    columns:
+      - { name: return_id, data_tests: [unique, not_null] }
+  - name: fct_inventory_movement
+    columns:
+      - { name: movement_id, data_tests: [unique, not_null] }

@@ -1,0 +1,21 @@
+name: dataflowfoundry
+version: "1.0"
+profile: dataflowfoundry
+model-paths: [models]
+macro-paths: [macros]
+test-paths: [tests]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  dataflowfoundry:
+    staging:
+      +materialized: view
+      +schema: warehouse
+    core:
+      +materialized: table
+      +schema: marts
+    marts:
+      +materialized: table
+      +schema: marts
