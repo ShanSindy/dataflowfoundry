@@ -42,26 +42,45 @@ given the Docker socket. Counts are advisory matches, not distinct packages.
 | db | 0 | 0 | 1 | 86 |
 | pipeline | 0 | 0 | 0 | 57 |
 | airflow | 0 | 1 | 18 | 265 |
-| superset | 14 | 97 | 35 | 214 |
+| superset | 13 | 63 | 34 | 180 |
 
-What was done: Debian security upgrades at build time in all four images; the slim Airflow image
-instead of the full one; patch releases of seven libraries in the Superset image; `uv` removed from
-the Superset image after it has installed them.
+The Superset image before the changes of 11 December 2026 had 14 fixable critical and 97 fixable
+high matches (35 and 214 in all).
 
-What remains, and is accepted for a loopback demonstration:
+What is done: Debian security upgrades at build time in all four images; the slim Airflow image
+instead of the full one; library updates in the Superset image that stay inside the ranges Superset
+declares, including Pillow 12; `uv`, its cache and the unused system packaging tools removed from the
+Superset image.
 
-- **Superset 6.1.0 is the latest release** and its image carries Python 3.10.21 and libraries whose
-  fixes need a major version or a newer Python: `pillow`, `pyarrow`, `pyopenssl`, `cryptography`,
-  `jaraco.context`, `wheel`, `dnspython`, `pyasn1`; Superset itself pins `msgpack` below the fixed
-  release.
+**No newer supported Superset image helps.** 6.1.0 is the latest release; 7.0.0 exists only as
+release candidates. The official Python 3.11 and 3.12 variants of 6.1.0 carry the same library pins
+and their interpreters have their own open advisories, so the default variant is kept.
+
+**This system is not free of known vulnerabilities.** What remains in Superset, accepted for a
+loopback demonstration with synthetic data:
+
+| Package | Fix needs | Why not applied | Exposure here |
+|---|---|---|---|
+| Pillow 12.3.0 (11 of the 13 critical) | 13.0 | Superset requires `<13` | Loaded by the server. Flaws need crafted image, TIFF or PDF input; thumbnails, reports and screenshots are off |
+| CPython 3.10.21 | 3.10.22 or later | Interpreter comes with the upstream image | TLS server and client flaws: it serves plain HTTP and has no outbound route. XML and tar flaws: no such input is accepted from users |
+| cryptography 46.0.7 | 48 to 50 | Superset requires `<47` | Flaws are in PKCS#7 decryption, certificate path building and bundled OpenSSL; this setup uses none for TLS |
+| pyarrow 16.1.0 | 23 | Superset requires `<19` | Flaw is in reading Arrow IPC files; none are accepted from users |
+| msgpack 1.0.8 | 1.2 | Superset requires `<1.1` | Used for a results backend, which is not configured |
+| dnspython 2.7.0 | Python 3.11 | Interpreter is 3.10 | Used for email address checks; no email features, no outbound route |
+
+The exposure column is reasoning from the configuration, not an exploit test. Anyone who can sign in
+as the single administrator, or who can run code on the host, is outside what it covers. Do not
+expose this deployment beyond loopback.
+
+Other images:
+
 - **Airflow:** `dnspython`. The scanner also reports 45 old Debian package records from
   `/var/lib/dpkg/status.d` in the upstream hardened base; the live package database shows the
   upgraded versions. Nothing was deleted to hide them.
 - **Unfixed advisories** in Debian packages have no release to move to.
 
-Reaching these requires a login to a service that listens only on this machine, and the containers
-holding them cannot connect out. That lowers the exposure; it does not remove the flaws. Do not
-publish these services on a network.
+The web services listen only on this machine and their containers cannot connect out. That lowers
+the exposure; it does not remove the flaws. Do not publish these services on a network.
 
 ## Residual risks
 
