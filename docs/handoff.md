@@ -1,8 +1,8 @@
 # Maintainer handoff
 
 ## State
-[roadmap.md](roadmap.md) lists the milestones and their state. The repository is private. Nothing is
-deployed anywhere except this machine, and the project has cost nothing.
+[roadmap.md](roadmap.md) lists the milestones and their state. The repository is public on GitHub.
+Nothing is deployed anywhere except this machine, and the project has cost nothing.
 
 ## Where things are
 | Need | Place |
@@ -20,8 +20,8 @@ deployed anywhere except this machine, and the project has cost nothing.
 4. Open a pull request; merge with a standard merge commit once CI passes.
 
 ## Decisions only the maintainer can make
-- **Visibility.** The repository stays private until you decide otherwise. Before publishing, read
-  the history and the README's AI-assistance statement.
+- **Visibility.** The repository is public. Changing that is the maintainer's decision. Merge commits
+  made before 11 December 2026 carry a personal email address in their author field.
 - **Licence.** None is declared, so others have no right to reuse the code.
 - **Branch protection** on `main` is not configured.
 - **Review.** Nothing here has been checked by a second person.
