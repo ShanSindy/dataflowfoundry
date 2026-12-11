@@ -26,6 +26,7 @@ def test_no_application_role_is_powerful(role):
         ("ingest", "CREATE TABLE marts.intruder (x int)"),
         ("ingest", "CREATE TABLE public.intruder (x int)"),
         ("transform", "CREATE TABLE staging.intruder (x int)"),
+        ("bi", "CREATE TEMP TABLE intruder (x int)"),
     ],
 )
 def test_role_cannot_act_outside_its_responsibility(role, statement):

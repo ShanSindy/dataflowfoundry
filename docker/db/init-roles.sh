@@ -15,6 +15,7 @@ CREATE ROLE dff_bi LOGIN PASSWORD :'bi_pw';
 REVOKE ALL ON DATABASE dff FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 GRANT CONNECT ON DATABASE dff TO dff_migrator, dff_ingest, dff_transform, dff_bi;
+GRANT TEMPORARY ON DATABASE dff TO dff_ingest, dff_transform;
 
 CREATE SCHEMA ops AUTHORIZATION dff_migrator;
 CREATE SCHEMA staging AUTHORIZATION dff_migrator;
