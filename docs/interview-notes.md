@@ -1,6 +1,6 @@
 # Interview preparation notes
 
-Be accurate about authorship: this project was built with AI assistance (see the README). Present
+Be accurate about authorship: this project was built with AI assistance. Present
 only what you can explain yourself; open the code behind each answer before relying on it.
 
 | Likely question | Core of the answer | Where to look |

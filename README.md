@@ -27,6 +27,18 @@ flowchart LR
 
 Stack: Python 3.12, PostgreSQL 18, dbt Core, Apache Airflow 3, Apache Superset, Docker Compose.
 
+## Business questions it answers
+
+| Dashboard | Metrics |
+|---|---|
+| Executive overview | Net sales, net revenue, orders, average order value, data freshness |
+| Product performance | Top products, units by category, return rate |
+| Inventory and warehouses | Stockout rate, inventory turnover, units on hand |
+| Fulfillment and logistics | On-time fulfillment, fulfillment hours, shipment delay rate, overdue shipments |
+| Data operations | Accepted and rejected rows, rejection rules, load and build history |
+
+Each metric has one written [definition](docs/metrics.md), including what it does not show.
+
 ## Measured, not claimed
 
 On the machine described in [performance.md](docs/performance.md): 1.08 million source rows ingested
@@ -47,6 +59,13 @@ Turn on `dff_pipeline` in Airflow (http://127.0.0.1:8189), then open Superset
 
 Quality gates: `docker compose run --rm dev sh scripts/verify.sh`
 
+## Security
+
+One database role per job, a read-only BI login, containers without privileges, and only a small
+gateway publishing ports, on loopback. These are checked by tests and against the running stack. It
+has no TLS, secrets are local files, and upstream images still carry known advisories: see the
+[security assessment](docs/security.md).
+
 ## Documentation
 
 | Topic | Pages |
@@ -56,10 +75,3 @@ Quality gates: `docker compose run --rm dev sh scripts/verify.sh`
 | Running | [Operations](docs/operations.md), [orchestration](docs/orchestration.md), [dashboards](docs/dashboards.md), [recovery](docs/recovery.md) |
 | Assessment | [Security](docs/security.md), [performance](docs/performance.md), [integrated verification](docs/verification.md), [limitations](docs/limitations.md) |
 | Project | [Demonstration](docs/demo.md), [handoff](docs/handoff.md), [roadmap](docs/roadmap.md), [conventions](docs/conventions.md), [interview notes](docs/interview-notes.md) |
-
-## AI-assisted engineering
-
-This project is built with AI assistance under the maintainer's direction. ChatGPT helped shape the
-assignment and requirements; Claude Code designed, implemented, tested and documented the code and
-reviewed its own work. No independent code review or human verification has taken place unless a
-document says so.
