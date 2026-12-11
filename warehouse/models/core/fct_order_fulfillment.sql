@@ -7,17 +7,18 @@ changed as ({{ changed_orders() }}),
 {% endif %}
 
 ordered as (
-    select order_id, sum(quantity) as units from {{ ref('stg_order_items') }} group by order_id
+    select order_id, sum(quantity) as units from {{ current('order_items') }} as items
+    group by order_id
 ),
 
 shipped as (
     select i.order_id, sum(i.quantity) as units
-    from {{ ref('stg_shipment_items') }} as i group by i.order_id
+    from {{ current('shipment_items') }} as i group by i.order_id
 ),
 
 shipment_times as (
     select order_id, min(shipped_at) as first_shipped_at, max(shipped_at) as last_shipped_at
-    from {{ ref('stg_shipments') }}
+    from {{ current('shipments') }} as shipments
     group by order_id
 ),
 
@@ -37,7 +38,7 @@ joined as (
             when o.status <> 'cancelled' and coalesce(s.units, 0) >= d.units
                 then t.last_shipped_at
         end as completed_at
-    from {{ ref('stg_orders') }} as o
+    from {{ current('orders') }} as o
     inner join ordered as d on d.order_id = o.order_id
     inner join {{ ref('dim_warehouse') }} as w on w.warehouse_id = o.warehouse_id
     left join shipped as s on s.order_id = o.order_id

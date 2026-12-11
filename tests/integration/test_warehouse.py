@@ -165,3 +165,29 @@ def test_full_inbox_with_defects_builds_and_reconciles(clean_db, tmp_path):
         True,
         True,
     )
+
+
+def test_incremental_build_keeps_the_newest_version_when_an_older_one_arrives_late(built_scenario):
+    inbox, data = built_scenario / "inbox", built_scenario / "data"
+
+    def order(number, ordered, promised, status, changed):
+        return [f"O{number}", "CU1", "W1", ordered, promised, status, "USD", changed]
+
+    write_delivery(inbox, "2026-01-05-late", {"orders": [
+        # older than the version already loaded: stored, but must not take effect
+        order(1, "2026-01-01T10:00:00Z", "2026-01-03", "cancelled", "2026-01-01T11:00:00Z"),
+        # newer: must take effect
+        order(2, "2026-01-02T09:00:00Z", "2026-01-04", "cancelled", "2026-01-05T09:00:00Z"),
+    ]})  # fmt: skip
+    load(inbox, data, "2026-01-05-late")
+    transform()
+
+    assert rows(
+        "SELECT DISTINCT order_id, is_cancelled FROM marts.fct_order_line"
+        " WHERE order_id IN ('O1', 'O2') ORDER BY 1"
+    ) == [("O1", False), ("O2", True)]
+    incremental = {table: content(table) for table in FACTS}
+    transform(full_refresh=True)
+    for table in FACTS:
+        assert incremental[table] == content(table), table
+    assert reconcile(data)["failed"] == []

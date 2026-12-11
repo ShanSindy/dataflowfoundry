@@ -4,12 +4,42 @@
 {%- endmacro %}
 
 {# Current version of each business key. #}
-{% macro latest(entity, keys) %}
+{% macro latest(entity, keys, only=none) %}
 select distinct on ({% for k in keys %}s.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %})
     s.*, d.load_seq
 from {{ source('staging', entity) }} as s
 inner join {{ source('ops', 'delivery') }} as d on d.delivery_id = s.delivery_id
+{% if only %}where {{ only }}{% endif %}
 order by {% for k in keys %}s.{{ k }}, {% endfor %}s.updated_at desc
+{% endmacro %}
+
+{# The staging view, except in an incremental build: there, resolve current versions only for the
+   records of the orders being rewritten. The view would sort all of history first and filter
+   after, because Postgres does not push a join through DISTINCT ON.
+
+   The filter always names a column of the record's key, so every version of a selected record is
+   read. A record is selected if any of its versions belongs to a changed order. #}
+{% macro current(entity) %}
+{%- set keys = {'orders': ['order_id'], 'order_items': ['order_id', 'line_number'],
+                'shipments': ['shipment_id'], 'shipment_items': ['shipment_id', 'line_number'],
+                'returns': ['return_id']}[entity] -%}
+{%- if is_incremental() -%}
+{%- if keys[0] == 'order_id' -%}
+    {%- set only = 's.order_id in (select order_id from changed)' -%}
+{%- else -%}
+    {%- set only -%}
+s.{{ keys[0] }} in (select {{ keys[0] }} from {{ source('staging', entity) }}
+    where order_id in (select order_id from changed)
+    {%- if entity == 'shipment_items' %}
+    union select shipment_id from {{ source('staging', 'shipments') }}
+    where order_id in (select order_id from changed)
+    {%- endif %})
+    {%- endset -%}
+{%- endif -%}
+({{ latest(entity, keys, only) }})
+{%- else -%}
+{{ ref('stg_' ~ entity) }}
+{%- endif -%}
 {% endmacro %}
 
 {# Highest delivery sequence when this model is built. #}

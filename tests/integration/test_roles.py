@@ -80,3 +80,9 @@ def test_a_dashboard_query_cannot_monopolise_the_server():
             " current_setting('temp_file_limit') FROM pg_roles WHERE rolname = current_user"
         ).fetchone()
     assert limits == (20, "1min", "1GB")
+
+
+def test_jit_is_off_because_compiling_cost_more_than_running():
+    """The warehouse queries are short; see docs/performance.md for the measurement."""
+    with connect(db_settings("transform")) as conn:
+        assert conn.execute("SHOW jit").fetchone() == ("off",)
