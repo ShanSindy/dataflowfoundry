@@ -7,11 +7,12 @@ Nothing from the delivery is loaded; the failure class is recorded in `ops.deliv
 |---|---|
 | invalid_source | Folder name is not `YYYY-MM-DD[-suffix]`, folder absent, or a symbolic link |
 | manifest_error | Manifest missing, malformed, wrong contract version, or does not match the folder |
-| integrity_error | A file is missing, truncated, altered, too large, or its row count differs |
-| schema_error | CSV header differs from the contract, or the file is not readable UTF-8 |
+| integrity_error | A file is missing, truncated, altered, over 1 GB, or its row count differs |
+| schema_error | CSV header differs from the contract, the file is not readable UTF-8, or a JSON line exceeds 65,536 characters |
 | quality_threshold | More than 5% of rows rejected (the quarantine file is still written) |
 | conflict | This delivery name was already loaded with different content |
 | database_error | The database refused or lost the load (only the SQLSTATE is recorded) |
+| storage_error | A file could not be read or written, for example because the disk is full |
 
 ## Rules that quarantine one row
 Each rejection records delivery, file, line, rule and the record.

@@ -22,3 +22,62 @@ flowchart LR
 | warehouse and marts | Dimensional model and business metrics | Rebuilt from staging |
 
 The pipeline is batch. One delivery is the unit of ingestion, retry and lineage.
+
+## Lineage
+
+Which tables feed each dashboard. Arrows follow the data.
+
+```mermaid
+flowchart LR
+  subgraph staging
+    o[orders, order_items]
+    s[shipments, shipment_items]
+    r[returns]
+    i[inventory movements and snapshots]
+    d[customers, products, warehouses, regions, categories]
+  end
+  subgraph facts
+    ol[fct_order_line]
+    of[fct_order_fulfillment]
+    sh[fct_shipment]
+    re[fct_return]
+    inv[fct_inventory_snapshot, fct_inventory_movement]
+  end
+  o --> ol & of
+  s --> ol & of & sh
+  r --> ol & re
+  i --> inv
+  d --> facts
+  ol --> sales[mart_daily_sales, mart_daily_orders, mart_product_monthly]
+  re --> sales
+  of --> ful[mart_fulfillment_daily]
+  sh --> shp[mart_shipping_daily]
+  inv --> stock[mart_inventory_daily]
+  ol --> stock
+  sh --> stock
+  ops[(ops: deliveries, runs, rejections, steps)] --> data[mart_data_*]
+  sales --> EX[Executive overview] & PP[Product performance]
+  ful --> FL[Fulfillment and logistics]
+  shp --> FL
+  stock --> IW[Inventory and warehouses]
+  data --> DO[Data operations]
+  data --> EX
+```
+
+Every staging row carries its `delivery_id` and source line number, so a warehouse value can be
+traced back to the line of the file that supplied it.
+
+## Running services
+
+```mermaid
+flowchart LR
+  browser([Browser on this machine]) -->|127.0.0.1:8188 and 8189| gw[gateway]
+  gw -- web network --> sup[superset]
+  gw -- web network --> api[airflow api]
+  sched[airflow scheduler and dag processor] -- data network --> db[(PostgreSQL)]
+  sup -- data network, read only --> db
+  api -- data network --> db
+  sched --- vol[(data volume)]
+```
+
+Only the gateway has a route out ([decision 0003](decisions/0003-network-isolation.md)).

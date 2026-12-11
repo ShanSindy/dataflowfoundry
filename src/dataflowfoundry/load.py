@@ -151,10 +151,14 @@ def _replace_folder(target: Path, write: Callable[[Path], None]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     building = target.with_name(f".building-{target.name}-{uuid.uuid4().hex}")
     building.mkdir()
-    write(building)
-    if target.exists():
-        shutil.rmtree(target)
-    os.replace(building, target)
+    try:
+        write(building)
+        if target.exists():
+            shutil.rmtree(target)
+        os.replace(building, target)
+    finally:
+        if building.exists():  # a partial folder would go on using the space that ran out
+            shutil.rmtree(building, ignore_errors=True)
 
 
 def _write_validated(data_root: Path, delivery_id: str, out: _Result) -> None:
@@ -298,11 +302,13 @@ def process_delivery(
                         delivery = read_delivery(raw_root, delivery_id, folder=stored)
                     summary.update(_load(conn, delivery, data_root, max_reject_ratio))
                     summary["outcome"] = "loaded"
-        except (DeliveryError, FileError, psycopg.Error) as caught:
+        except (DeliveryError, FileError, OSError, psycopg.Error) as caught:
             if isinstance(caught, DeliveryError):
                 error = caught
             elif isinstance(caught, FileError):
                 error = DeliveryError("schema_error", str(caught))
+            elif isinstance(caught, OSError):
+                error = DeliveryError("storage_error", caught.strerror or type(caught).__name__)
             else:
                 # The server's message can quote row values, so only its code is kept.
                 error = DeliveryError("database_error", f"SQLSTATE {caught.sqlstate or 'none'}")

@@ -140,7 +140,7 @@ def run(profile: str, seed: int) -> dict:
     compose("--profile", "tools", "down", "-v", "--remove-orphans")
     compose("up", "-d", "--wait", "db")
     compose("run", "--rm", "migrate")
-    inbox, data = "/data/inbox", "/data"
+    inbox, data = "/data/inbox", "/data/lake"  # the roots the DAG uses
     stages = {}
     stages["generate"] = cli(
         "generate",

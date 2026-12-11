@@ -1,0 +1,65 @@
+# Failure recovery, backup and restore
+
+## Drills
+
+`python scripts/drills.py --out drills.json` builds a disposable stack with the standard dataset,
+breaks it in each of these ways and stops at the first expectation that does not hold. Run of
+2026-12-10, all passing:
+
+| What was done | What happened |
+|---|---|
+| Ingestion container killed part way | 21 of 100 deliveries complete, none partial; running again loaded the other 79 in 17.5 s |
+| The same load repeated | Nothing changed |
+| Database stopped | Exit 75 (retryable), nothing changed |
+| A file altered; a file removed | `integrity_error`, nothing changed |
+| Data written to a 64 KB filesystem | `storage_error`, nothing loaded, no unfinished run record |
+| Two ingestions started together | Each of the 50 deliveries loaded exactly once |
+| Warehouse build killed part way | Running it again succeeded and reconciled |
+| A wrong stock figure delivered | Build failed naming `assert_snapshot_matches_movements` |
+| A correction delivered | Build succeeded and reconciled |
+
+Retries under Airflow, including a task killed while running and a database that refused
+connections for three attempts, are in [orchestration.md](orchestration.md). Late records are
+covered by the warehouse tests and are present in every generated dataset.
+
+The disk-full case uses a tiny temporary filesystem so that no real disk is filled. It shows how the
+pipeline reacts to a failed write, not how PostgreSQL behaves when its own disk fills.
+
+## What to do after a failure
+
+| Symptom | Action |
+|---|---|
+| Interrupted run, database restart, exit 75 | Run the same command again |
+| `integrity_error`, `manifest_error`, `schema_error` | Get the delivery re-sent, then run again |
+| `quality_threshold` | Read the quarantine file; the source needs fixing |
+| `conflict` | The source changed a delivery already loaded; send the change as a new delivery |
+| `storage_error` | Free space, then run again |
+| A data test fails the build | Fix the data with a correction delivery. Marts built before the failing test keep the new values until then |
+
+A correction is a delivery **dated after** the one it corrects, carrying a later `updated_at`. A
+delivery cannot contain a version dated after itself, and an older version is stored but ignored.
+
+## Backup and restore
+
+```sh
+python scripts/backup.py create --out ../backups/2026-12-10
+python scripts/backup.py restore --from ../backups/2026-12-10 --project dataflowfoundry-restore
+```
+
+A backup is a `pg_dump` of the warehouse database, an archive of the data volume and a manifest with
+checksums and six control values. Restore verifies the checksums, refuses a project that already
+holds data, restores, compares the control values and runs reconciliation.
+
+Performed on 2026-12-10 with the standard dataset (150 deliveries, 1,077,808 accepted rows):
+
+| | |
+|---|---|
+| Backup time and size | 6.8 s; 25 MB dump and 199 MB data archive |
+| Restore time into an empty project | 10.7 s |
+| Control values and 10 reconciliation checks | all equal |
+| Loading again on the restored copy | 150 already loaded, nothing changed |
+| Backup with one byte altered | refused before anything was restored |
+
+Not included: secrets (the restore uses those on the machine), Airflow run history, and Superset
+state, which is recreated from code. Backups are not encrypted and not scheduled, and keeping them
+on the same disk as the data protects against mistakes, not against losing the disk.
