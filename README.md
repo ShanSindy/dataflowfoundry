@@ -24,6 +24,8 @@ docker compose run --rm dev sh scripts/verify.sh      # every quality gate
 - [Conventions, data provenance and secrets](docs/conventions.md)
 - [Threat model](docs/threat-model.md)
 - [Roadmap](docs/roadmap.md)
+- [Synthetic data](docs/synthetic-data.md) and [data dictionary](docs/data-dictionary.md)
+- [Data quality rules](docs/data-quality.md)
 
 ## AI-assisted engineering
 

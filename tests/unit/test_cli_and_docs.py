@@ -21,6 +21,12 @@ def test_generate_command_reports_a_used_folder_without_a_traceback(tmp_path, ca
     assert "not empty" in capsys.readouterr().err
 
 
+def test_ingest_without_secrets_explains_itself(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("DFF_SECRETS_DIR", str(tmp_path))
+    assert main(["ingest", "--inbox", str(tmp_path), "--data", str(tmp_path)]) == 2
+    assert "db_ingest_password" in capsys.readouterr().err
+
+
 def test_committed_data_dictionary_matches_the_contracts():
     assert (ROOT / "docs" / "data-dictionary.md").read_text(encoding="utf-8") == render()
 

@@ -3,7 +3,8 @@
 #   docker compose run --rm dev sh scripts/verify.sh
 set -eu
 export RUFF_CACHE_DIR=/tmp/ruff
-echo "== ruff";        ruff check . && ruff format --check .
+echo "== ruff";        ruff check .
+echo "== format";      ruff format --check .
 echo "== mypy";        mypy --cache-dir /tmp/mypy
 echo "== tests";       pytest -p no:cacheprovider --cov=dataflowfoundry --cov-report=term --cov-fail-under=85
 echo "== pip check";   pip check

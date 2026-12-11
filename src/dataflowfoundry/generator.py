@@ -380,15 +380,17 @@ def _add_defects(rng: random.Random, day: str, rows: dict[str, list[Row]]) -> li
     """Append deliberately invalid rows. Valid rows are never altered or removed."""
     truth: list[Row] = []
     serial = 0
+    originals = {name: list(items) for name, items in rows.items()}
 
     def inject(entity: str, kind: str, **changes: Any) -> None:
         nonlocal serial
-        source = rows.get(entity)
-        if not source:
+        valid = originals.get(entity)
+        if not valid:
             return
-        for _ in range(max(1, len(source) // 1000)):
+        source = rows[entity]
+        for _ in range(max(1, len(valid) // 1000)):
             serial += 1
-            row = dict(rng.choice(source))
+            row = dict(rng.choice(valid))  # never copy another defect
             for name, value in changes.items():
                 row[name] = value.format(n=serial, day=day) if isinstance(value, str) else value
             source.insert(rng.randrange(len(source) + 1), row)

@@ -217,3 +217,15 @@ def test_existing_output_is_never_overwritten(tmp_path):
     with pytest.raises(FileExistsError):
         generate(tmp_path, PROFILES["fixture"], seed=9)
     assert tree_hash(tmp_path) == before
+
+
+def test_each_defect_is_made_from_a_valid_row_so_it_breaks_one_rule(tmp_path):
+    generate(tmp_path, PROFILES["small"], seed=5, defects=True)
+    for path in tmp_path.glob("2026-*/order_items.csv"):
+        for row in read(path, BY_NAME["order_items"]):
+            broken = [
+                row["unit_price"] == "12.3.4",
+                int(row["quantity"]) < 0,
+                row["product_id"] == "P999999",
+            ]
+            assert sum(broken) <= 1, row
