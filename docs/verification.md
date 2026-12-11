@@ -1,14 +1,14 @@
 # Integrated verification
 
 One end-to-end run from a fresh clone with no secrets, empty volumes and images built without cache.
-Commit `a4a539b`, tree `c9d4e9a`, 10 December 2026. Docker Engine 29.10.1, Compose 5.8.1, 20 CPUs,
+Commit `6258f80`, tree `a1f4830`, 11 December 2026. Docker Engine 29.10.1, Compose 5.8.1, 20 CPUs,
 16 GB host memory. It used separate disposable Compose projects and removed them afterwards.
 
 All 25 checks passed.
 
 | Step | Result |
 |---|---|
-| Quality gates in the clone | 201 tests, 97% coverage |
+| Quality gates in the clone | 203 tests, 97% coverage |
 | Start from empty volumes | Both profiles healthy |
 | Isolation, hardening and secret checks | No failures |
 | Initial run through Airflow, 143 deliveries | 1,017,114 rows loaded, 1,143 rejected |
@@ -23,14 +23,15 @@ All 25 checks passed.
 
 | Timing | Seconds |
 |---|---|
-| Build all images without cache (base images already downloaded) | 94 |
-| Start from empty volumes | 38 |
+| Build all images without cache (base images already downloaded) | 100 |
+| Start from empty volumes | 39 |
 | Initial orchestrated run | 45 |
 | Incremental orchestrated run | 15 |
-| Backup / restore | 7 / 11 |
-| Restart with existing data | 30 |
+| Backup / restore | 7 / 12 |
+| Restart with existing data | 31 |
 
-The backup was 273 MB. Timings are single measurements on one machine.
+The backup was 224 MB. Timings are single measurements on one machine. Row counts, totals and
+headline values were identical to those of a run made before the incremental-build changes.
 
 ## What earlier attempts found
 
