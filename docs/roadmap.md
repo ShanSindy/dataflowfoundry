@@ -11,7 +11,7 @@
 | 7 | Orchestration (Airflow) | done |
 | 8 | Dashboards (Superset) | done |
 | 9 | Security verification | done |
-| 10 | Performance measurements | not started |
+| 10 | Performance measurements | done |
 | 11 | Failure recovery, backup and restore | not started |
 | 12 | Local deployment | not started |
 | 13 | Portfolio documentation | not started |

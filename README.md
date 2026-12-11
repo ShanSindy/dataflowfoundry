@@ -29,6 +29,7 @@ docker compose run --rm dev sh scripts/verify.sh      # every quality gate
 - [Warehouse model](docs/warehouse.md) and [metric definitions](docs/metrics.md)
 - [Orchestration](docs/orchestration.md)
 - [Dashboards](docs/dashboards.md)
+- [Performance](docs/performance.md)
 
 ## AI-assisted engineering
 
