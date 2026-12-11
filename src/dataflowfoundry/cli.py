@@ -18,7 +18,7 @@ from dataflowfoundry.load import pending_deliveries, process_delivery, process_i
 from dataflowfoundry.migrate import migrate
 from dataflowfoundry.rawstore import DeliveryError, read_delivery
 from dataflowfoundry.reconcile import reconcile
-from dataflowfoundry.transform import TransformError, transform
+from dataflowfoundry.transform import TransformError, init_warehouse, transform
 
 TEMPORARY = 75  # EX_TEMPFAIL: worth retrying
 
@@ -99,6 +99,10 @@ def _transform(args: argparse.Namespace) -> object:
     return _recorded("transform", lambda: transform(full_refresh=args.full_refresh))
 
 
+def _init_warehouse(args: argparse.Namespace) -> object:
+    return init_warehouse()
+
+
 def _reconcile(args: argparse.Namespace) -> object:
     return _recorded("reconcile", lambda: reconcile(args.data))
 
@@ -130,6 +134,9 @@ def _parser() -> argparse.ArgumentParser:
         "--reprocess", action="store_true", help="rebuild one delivery from its raw copy"
     )
     ingest.set_defaults(run=_ingest)
+
+    init = commands.add_parser("init-warehouse", help="create warehouse tables that are missing")
+    init.set_defaults(run=_init_warehouse)
 
     build = commands.add_parser("transform", help="build the warehouse and run its data tests")
     build.add_argument("--full-refresh", action="store_true")

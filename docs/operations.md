@@ -53,7 +53,8 @@ Use `/data/lake` as the data root, as the DAG does.
 | Logins fail after secrets were recreated | The database volume still has the old passwords. Restore the old secrets, or delete the volume and reload |
 | A DAG run stays queued | The DAG is paused, or another run is active |
 | `reconcile` reports every source total as 0 | Wrong `--data` root |
-| Superset does not start | `docker compose logs superset-init` |
+| Superset does not start | `docker compose --profile bi logs warehouse-init superset-init` |
+| Dashboards show no data | The pipeline has not run yet. Generate deliveries and run the DAG |
 | Containers cannot read secrets on Linux | Files must be readable by the container users (CI uses mode 644) |
 
 ## Updating images and dependencies

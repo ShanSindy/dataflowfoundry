@@ -15,6 +15,10 @@ Sign in as `admin` with the password in `secrets/superset_admin_password`.
 creates the connection, datasets, charts, layout and filters. `superset-init` runs it on every start,
 and repeating it updates in place. Edits made in the browser to a provisioned chart are overwritten.
 
+Setup reads the mart columns, so `warehouse-init` first builds any warehouse model that does not
+exist yet. On a new deployment the dashboards are therefore present but empty until the first
+pipeline run. It never rebuilds a model that already exists.
+
 The tests run each chart's aggregate as `dff_bi` against a generated warehouse, so a renamed column
 or a metric that stops returning data fails CI. CI does not start Superset itself.
 
