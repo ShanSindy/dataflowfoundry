@@ -1,0 +1,20 @@
+# Known limitations
+
+**Scope.** One machine, loopback only, synthetic data, one currency, batch only. Not production
+ready, and no compliance claim of any kind.
+
+| Area | Limitation | A next step |
+|---|---|---|
+| Review | No independent code or security review | Have another engineer review it |
+| Pipeline | One load lock; deliveries load one at a time | Lock per entity or partition |
+| Pipeline | No delete markers; removing records needs reprocessing and a full rebuild | Tombstone records in the contract |
+| Warehouse | Incremental builds are about as slow as full ones | Maintain current-version tables incrementally |
+| Warehouse | A failed data test leaves already-built marts replaced | Build into a shadow schema and swap |
+| Quality | Rules are code; changing a contract means a code change | Versioned contracts with migration rules |
+| Orchestration | No alerting; failures show in the UI only | A local notification on failure |
+| Dashboards | Not started or rendered in CI | A scheduled local smoke test |
+| Dashboards | Delay rate for recent weeks is biased low | Report by cohort once deliveries mature |
+| Security | No TLS; secrets are plain files; fixable advisories remain in upstream images | See [security.md](security.md) |
+| Backup | Manual, unencrypted, same disk | Schedule, encrypt and copy elsewhere |
+| Scale | Measured to 3.9 million rows | Measure further before claiming more |
+| Data | Synthetic patterns are simple and uniform | Seasonality and skew in the generator |

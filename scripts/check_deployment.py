@@ -4,6 +4,7 @@ Standard library only. Prints one line per check and exits 1 if any fails. Never
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PROJECT = "dataflowfoundry"
+PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "dataflowfoundry")
 DOCKER = shutil.which("docker") or "docker"
 PUBLISHED = {"gateway": ["8188", "8189"]}
 EGRESS_PROBE = (

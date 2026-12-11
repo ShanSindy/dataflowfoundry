@@ -22,6 +22,8 @@ Repeating a run is harmless: loaded deliveries are skipped, incremental models f
 docker compose --profile orchestration up -d --wait
 ```
 
+Command-line steps and troubleshooting are in [operations.md](operations.md).
+
 UI: http://127.0.0.1:8189, user `admin`, password in `secrets/airflow_admin_password`.
 Airflow usage collection is disabled. CI does not start Airflow; the drills below were run locally.
 
