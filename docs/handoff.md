@@ -1,0 +1,27 @@
+# Maintainer handoff
+
+## State
+[roadmap.md](roadmap.md) lists the milestones and their state. The repository is private. Nothing is
+deployed anywhere except this machine, and the project has cost nothing.
+
+## Where things are
+| Need | Place |
+|---|---|
+| Start, stop, troubleshoot | [operations.md](operations.md) |
+| Show it to someone | [demo.md](demo.md) |
+| What is not good enough yet | [limitations.md](limitations.md) |
+| Evidence for claims | [security.md](security.md), [performance.md](performance.md), [recovery.md](recovery.md), [dashboards.md](dashboards.md) |
+
+## Changing it
+1. Branch from `main`; write the failing test first.
+2. `docker compose run --rm dev sh scripts/verify.sh`.
+3. After changing `compose.yaml` or an image, also run `python scripts/check_deployment.py`; after
+   changing recovery behaviour, `python scripts/drills.py --out drills.json`. CI runs neither.
+4. Open a pull request; merge with a standard merge commit once CI passes.
+
+## Decisions only the maintainer can make
+- **Visibility.** The repository stays private until you decide otherwise. Before publishing, read
+  the history and the README's AI-assistance statement.
+- **Licence.** None is declared, so others have no right to reuse the code.
+- **Branch protection** on `main` is not configured.
+- **Review.** Nothing here has been checked by a second person.
