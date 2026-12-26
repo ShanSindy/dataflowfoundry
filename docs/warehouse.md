@@ -1,7 +1,8 @@
 # Warehouse model
 
-Built by dbt from `staging` into `marts`. `warehouse` holds views giving the current version of
-each source record. The BI role can read `marts` only.
+Built by dbt from `staging` and published into `marts`. `warehouse` holds views giving the current
+version of each source record, and the candidates of a build that is not yet published. The BI role
+can read `marts` only.
 
 ```mermaid
 erDiagram
@@ -57,8 +58,20 @@ because there are no delete markers.
 ## Checks run on every build
 Uniqueness and not-null keys, relationships, accepted statuses, no lost or duplicated order lines,
 quantity and money identities, non-overlapping product versions, a snapshot for every day, each
-snapshot equal to the sum of movements, and mart totals equal to fact totals. A failing check fails
-the build. Models already built before the failure stay replaced; there is no blue/green publish.
+snapshot equal to the sum of movements, mart totals equal to fact totals, and fact regions equal to
+warehouse regions.
+
+## Publication
+`dff transform --data <root>` builds, checks and publishes in this order, under the load lock:
+
+1. Copy the published incremental facts into `warehouse` and build every model there.
+2. Run the data tests against those candidates.
+3. Recompute totals from the validated files and compare them with the candidates.
+4. Move the candidates into `marts` in one transaction.
+
+A failure at any step leaves `marts` as it was, and the failed candidates stay in `warehouse` for
+inspection until the next build, or until `init-warehouse` has something to create. See [decision 0004](decisions/0004-audited-publication.md). The
+`mart_data_*` views read operational tables directly, so failed loads and builds still show.
 
 `dff reconcile` additionally recomputes totals from the validated Parquet files in Python and
 compares them with the warehouse, including refunds and shipped units as attributed to order lines
@@ -67,4 +80,6 @@ and orders. It also checks that the files still hold the number of rows recorded
 Totals can agree while figures sit in the wrong place, so it also recomputes every fact row from the
 files, every column except the build watermark, including the product version in force, and counts
 the rows that differ, naming some of their keys. The dimensions and marts are not compared row by
-row: marts are summaries rebuilt from those facts and are checked by total only.
+row. Most marts have a total checked against the facts; `mart_product_monthly`,
+`mart_fulfillment_daily` and descriptive names in the dimensions and marts are not checked by value.
+A standalone `reconcile` takes the load lock, so it never compares a half-applied load or build.

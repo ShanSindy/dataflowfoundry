@@ -4,6 +4,10 @@ Airflow runs the DAG `dff_pipeline`: `check_source -> ingest -> transform -> rec
 normalisation and the staging load are one `ingest` task on purpose: they share a transaction, so a
 delivery is never half loaded between tasks.
 
+`transform` publishes the warehouse only if its data tests and reconciliation pass
+([decision 0004](decisions/0004-audited-publication.md)). The `reconcile` task then checks what is
+published.
+
 | Behaviour | Setting |
 |---|---|
 | Schedule | daily; paused when first created; no catch-up |

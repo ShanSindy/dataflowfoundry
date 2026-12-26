@@ -17,8 +17,7 @@ from dataflowfoundry.generator import PROFILES, generate
 from dataflowfoundry.load import pending_deliveries, process_delivery, process_inbox
 from dataflowfoundry.migrate import migrate
 from dataflowfoundry.rawstore import DeliveryError, read_delivery
-from dataflowfoundry.reconcile import reconcile
-from dataflowfoundry.transform import TransformError, init_warehouse, transform
+from dataflowfoundry.transform import TransformError, check_published, init_warehouse, transform
 
 TEMPORARY = 75  # EX_TEMPFAIL: worth retrying
 
@@ -96,7 +95,7 @@ def _recorded(step: str, action: Callable[[], dict[str, Any]]) -> dict[str, Any]
 
 
 def _transform(args: argparse.Namespace) -> object:
-    return _recorded("transform", lambda: transform(full_refresh=args.full_refresh))
+    return _recorded("transform", lambda: transform(args.data, full_refresh=args.full_refresh))
 
 
 def _init_warehouse(args: argparse.Namespace) -> object:
@@ -104,7 +103,7 @@ def _init_warehouse(args: argparse.Namespace) -> object:
 
 
 def _reconcile(args: argparse.Namespace) -> object:
-    return _recorded("reconcile", lambda: reconcile(args.data))
+    return _recorded("reconcile", lambda: check_published(args.data))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -138,7 +137,8 @@ def _parser() -> argparse.ArgumentParser:
     init = commands.add_parser("init-warehouse", help="create warehouse tables that are missing")
     init.set_defaults(run=_init_warehouse)
 
-    build = commands.add_parser("transform", help="build the warehouse and run its data tests")
+    build = commands.add_parser("transform", help="build the warehouse, check it and publish it")
+    build.add_argument("--data", type=Path, required=True, help="validated files to reconcile with")
     build.add_argument("--full-refresh", action="store_true")
     build.set_defaults(run=_transform)
 

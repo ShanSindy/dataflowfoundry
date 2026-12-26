@@ -98,6 +98,32 @@ full. Maintaining those incrementally would touch every correctness rule and was
 of about 12 s at 3.9 million rows. No indexes were added to the marts: nothing measured pointed to
 them.
 
+## Cost of checking before publishing
+
+Measured on 2026-12-26, one run per figure on the same machine. "Before" is `main` at `0aa305f`,
+which published each model as dbt built it. "After" is
+[audited publication](decisions/0004-audited-publication.md) with row-by-row reconciliation. The
+tables above predate publication.
+
+| | standard before | standard after | extended before | extended after |
+|---|---|---|---|---|
+| First build | 6.1 s | 10.4 s | 14.1 s | 31.3 s |
+| Incremental build | 5.7 s | 11.1 s | 12.0 s | 32.9 s |
+| Full rebuild | 6.3 s | 10.4 s | 14.3 s | 36.4 s |
+| Peak memory of the build process | 145 MB | 416 MB | 145 MB | 931 MB |
+| Database size after loading | 276 MB | 277 MB | 933 MB | 932 MB |
+
+Where it goes: `transform` now runs reconciliation before publishing. On its own that takes 5.1 s
+and 409 MB on standard, 19.8 s and 1,003 MB on extended, and it accounts for nearly all the added
+memory; dbt still peaks at about 145 MB. The rest is a copy of the incremental facts and the extra
+line-level change detection, whose separate shares were not measured. Within reconciliation the time
+is mostly the database matching rows, the inventory snapshots and order lines above all.
+
+An incremental build now costs about as much as a full one. The DAG also runs `reconcile` again on
+what was published, so that work happens twice. Ingestion and dashboard query times did not change
+beyond noise. The database container reached 1.8 GB on standard and its 2 GB limit on extended, which
+includes file cache. Reconciliation memory grows with history, so it now bounds `transform`.
+
 ## Limits
 
 - One machine, one run per figure, synthetic data with a simple shape.

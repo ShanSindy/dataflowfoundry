@@ -107,7 +107,7 @@ def run() -> None:
         "rerun loads exactly the rest",
         f"{body['loaded']} loaded in {time.perf_counter() - started:.1f} s",
     )
-    must("transform")
+    must("transform", "--data", LAKE)
     must("reconcile", "--data", LAKE)
 
     # Duplicate run.
@@ -234,11 +234,11 @@ def run() -> None:
     # Interrupted warehouse build.
     interrupted(
         "interrupted build is stopped mid-run",
-        ("transform",),
+        ("transform", "--data", LAKE),
         "select count(*) > 0 from pg_stat_activity where usename = 'dff_transform'"
         " and state = 'active' and query not like '%pg_advisory%'",
     )
-    must("transform")
+    must("transform", "--data", LAKE)
     body = must("reconcile", "--data", LAKE)
     expect(
         not body["failed"],
@@ -258,12 +258,16 @@ def run() -> None:
         "select on_hand from warehouse.stg_inventory_snapshots where snapshot_date = "  # noqa: S608 - values from this script and its own database
         f"'{day}' and warehouse_id = '{warehouse}' and product_id = '{product}'"
     )
+    shown = (
+        "select on_hand from marts.fct_inventory_snapshot where snapshot_date = "  # noqa: S608 - values from this script and its own database
+        f"'{day}' and warehouse_id = '{warehouse}' and product_id = '{product}'"
+    )
     # A correction is a later delivery with a later version; an older one would be ignored.
     for suffix, value, minute in (("bad", on_hand + 7, 15), ("fix", on_hand, 45)):
         delivery_id = f"{later}-{suffix}"
         _write_snapshot(delivery_id, day, warehouse, product, value, f"{later}T00:{minute}:00Z")
         must(*INGEST, "--delivery", delivery_id)
-        code, _, error = pipeline("transform")
+        code, _, error = pipeline("transform", "--data", LAKE)
         if stack.query(current) != str(value):
             raise SystemExit(f"the {suffix} value did not become the current version")
         if suffix == "bad":
@@ -272,6 +276,8 @@ def run() -> None:
                 "a wrong stock figure fails the build by name",
                 f"exit {code}",
             )
+            published = stack.query(shown)
+            expect(published == str(on_hand), "and dashboards keep the last good figure", published)
         else:
             expect(code == 0, "a correction delivery repairs it", f"exit {code}")
     body = must("reconcile", "--data", LAKE)

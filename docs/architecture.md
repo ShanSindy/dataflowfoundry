@@ -7,7 +7,9 @@ flowchart LR
   R --> V[Validate and normalise] --> S[(validated Parquet)]
   V --> Q[(quarantine)]
   S --> L[Load] --> T[(PostgreSQL staging)]
-  T --> D[dbt: dimensions, facts, marts] --> B[Superset]
+  T --> D[dbt: candidates in warehouse schema] --> C{data tests and reconciliation}
+  C -- pass, one transaction --> P[(marts)] --> B[Superset]
+  C -- fail --> K[marts unchanged]
   O[Airflow] -.runs each step.-> N
   N -.state.-> M[(PostgreSQL ops)]
 ```
@@ -19,7 +21,8 @@ flowchart LR
 | validated | Typed, normalised records that passed the rules | Rebuilt from raw |
 | quarantine | Rejected records with reasons | Rebuilt from raw |
 | staging | Validated records in the database, tagged with their delivery | Replaced per delivery |
-| warehouse and marts | Dimensional model and business metrics | Rebuilt from staging |
+| warehouse | Current-version views, and candidates not yet published | Rebuilt by each build |
+| marts | Published dimensional model and business metrics | Replaced only by a build that passed its checks |
 
 The pipeline is batch. One delivery is the unit of ingestion, retry and lineage.
 
