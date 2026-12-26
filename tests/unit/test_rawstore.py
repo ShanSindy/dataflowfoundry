@@ -105,6 +105,16 @@ def test_a_manifest_that_cannot_be_trusted_is_rejected(inbox, change):
     assert failure(inbox) == "manifest_error"
 
 
+def test_a_version_1_manifest_cannot_name_a_procurement_file(inbox):
+    def change(manifest):
+        manifest["contract_version"] = 1
+        manifest["files"].append(dict(manifest["files"][0], name="purchase_orders.csv"))
+
+    edit_manifest(inbox, change)
+    with pytest.raises(DeliveryError, match="outside contract version 1"):
+        read_delivery(inbox, DAY)
+
+
 def test_manifest_that_is_not_json(inbox):
     (inbox / DAY / "manifest.json").write_text("{")
     assert failure(inbox) == "manifest_error"

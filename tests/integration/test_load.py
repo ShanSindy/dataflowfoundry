@@ -29,6 +29,8 @@ RULE_FOR_DEFECT = {
     "unknown_reference": "unknown_reference",
     "duplicate_row": "duplicate_row",
     "delivered_before_shipped": "delivered_before_shipped",
+    "cancelled_exceeds_ordered": "cancelled_exceeds_ordered",
+    "received_before_dispatched": "received_before_dispatched",
 }
 
 

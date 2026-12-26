@@ -29,8 +29,9 @@ def write_delivery(inbox, name, rows):
         files.append({"name": entity.filename, "rows": len(items), "bytes": len(data),
                       "sha256": hashlib.sha256(data).hexdigest()})  # fmt: skip
     assert set(rows) <= set(BY_NAME)
+    version = max((BY_NAME[entity].since for entity in rows), default=1)
     (folder / "manifest.json").write_text(
-        json.dumps({"delivery_id": name, "contract_version": 1, "files": files})
+        json.dumps({"delivery_id": name, "contract_version": version, "files": files})
     )
 
 

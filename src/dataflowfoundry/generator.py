@@ -423,15 +423,13 @@ def _add_defects(rng: random.Random, day: str, rows: dict[str, list[Row]]) -> li
     inject("order_items", "duplicate_row")
     inject("shipments", "delivered_before_shipped", shipment_id="SHX{day}-{n}",
            delivered_at="2000-01-01T00:00:00Z")  # fmt: skip
-    # Procurement comes last: with no such rows nothing is drawn, so version 1 is unchanged.
+    # Procurement comes last: with no such rows nothing is drawn, so version 1 is unchanged. Only
+    # its own rules, so that a small day stays under the load's rejection limit.
     inject("purchase_order_lines", "cancelled_exceeds_ordered", line_number=901,
            cancelled_quantity=1_000_000)  # fmt: skip
-    inject("purchase_order_lines", "unknown_reference", line_number=902, product_id="P999999")
     inject("inbound_shipments", "received_before_dispatched", inbound_id="INX{day}-{n}",
            received_at="2000-01-01T00:00:00Z")  # fmt: skip
     inject("inbound_shipment_items", "unknown_reference", line_number=903)
-    inject("inbound_shipment_items", "negative_quantity", line_number=904, quantity=-2)
-    inject("inbound_shipment_items", "duplicate_row")
     return truth
 
 
