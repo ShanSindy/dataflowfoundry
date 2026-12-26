@@ -76,3 +76,8 @@ inspection until the next build, or until `init-warehouse` has something to crea
 `dff reconcile` additionally recomputes totals from the validated Parquet files in Python and
 compares them with the warehouse, including refunds and shipped units as attributed to order lines
 and orders. It also checks that the files still hold the number of rows recorded as accepted.
+
+Totals can agree while figures sit in the wrong place, so it also recomputes every fact row from the
+files, every column except the build watermark, including the product version in force, and counts
+the rows that differ, naming some of their keys. The dimensions and marts are not compared row by
+row: marts are summaries rebuilt from those facts and are checked by total only.

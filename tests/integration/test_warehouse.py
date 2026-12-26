@@ -203,7 +203,10 @@ def assert_incremental_equals_full_refresh():
 def test_reconciliation_notices_a_refund_left_on_the_wrong_order_line(built_scenario):
     with connect(db_settings("transform")) as conn:
         conn.execute("UPDATE marts.fct_order_line SET refund_cents = 900 WHERE order_id = 'O2'")
-    assert reconcile(built_scenario / "data")["failed"] == ["line_refund_cents"]
+    assert reconcile(built_scenario / "data")["failed"] == [
+        "line_refund_cents",
+        "order_line_attribution",
+    ]
 
 
 def test_moving_a_warehouse_to_another_region_restates_its_facts(built_scenario):

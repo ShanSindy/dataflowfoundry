@@ -28,7 +28,7 @@ available to it). Each container is limited to 2 CPUs and 2 GB. PostgreSQL 18.7 
 | Ingest one more day | 0.9 | 1.6 | 3.5 |
 | Incremental build | 4.0 | 5.5 | 12.1 |
 | Full rebuild | 4.1 | 6.0 | 16.4 |
-| Reconcile | 0.7 (179 MB) | 1.3 (329 MB) | 3.9 (683 MB) |
+| Reconcile (measured 2026-12-26) | 1.3 (133 MB) | 4.8 (429 MB) | 19.6 (997 MB) |
 
 Ingestion runs at about 37,000 rows a second on the standard profile and 46,000 on the extended one.
 Validation is about an eighth to a seventh of ingestion time; the rest is mostly database work
@@ -59,6 +59,14 @@ the run log unchanged on every profile.
 **Reconciliation memory, fixed.** It used to turn every record into a Python object: 19.5 s and
 1,508 MB on the extended profile, heading for the 2 GB limit at around five million rows. Keeping the
 data columnar and reading only the needed columns brought that to 3.3 s and 685 MB.
+
+**Comparing every fact row costs time and memory, accepted.** Totals alone missed figures filed under
+the wrong line, product or warehouse. Recomputing every fact row and matching it in the database took
+extended reconciliation from 3.9 s and 683 MB to about 18 to 20 s and 940 to 1,000 MB. Arrow's default
+allocator made it worse (1,150 to 1,270 MB) because it keeps what it frees, so the package now selects
+the system allocator. The process limit is 2 GB, so this profile has about half of it free. Memory
+grows with the data, and at this rate the limit would be reached somewhere near 7 to 8 million source
+rows; that is an extrapolation, not a measurement.
 
 **Incremental builds were slower than full rebuilds, partly fixed.** Two causes were measured:
 

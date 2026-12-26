@@ -2,9 +2,10 @@
 
 This is a second implementation in a different language over a different copy of the data, so a
 join that multiplies rows or an incremental run that misses a change shows up as a difference.
+Totals can agree while figures sit in the wrong place, so `attribution` also compares every fact
+row by its key.
 """
 
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -12,35 +13,10 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from dataflowfoundry.attribution import attribution
 from dataflowfoundry.config import db_settings
-from dataflowfoundry.contracts import BY_NAME
 from dataflowfoundry.db import connect
-
-
-def latest(
-    data: Path, deliveries: Iterable[str], entity: str, columns: tuple[str, ...]
-) -> pa.Table:
-    """The current version of every record: newest `updated_at`, first delivery on a tie.
-
-    Stays columnar and reads only what is asked for, so memory grows slowly with the data.
-    """
-    keys = list(BY_NAME[entity].key)
-    wanted = [*keys, "updated_at", *columns]
-    tables = []
-    for number, delivery_id in enumerate(deliveries):
-        path = data / "validated" / delivery_id / f"{entity}.parquet"
-        if path.exists():
-            table = pq.read_table(path, columns=wanted)
-            tables.append(table.append_column("_delivery", pa.repeat(number, table.num_rows)))
-    if not tables:
-        return pa.table({name: pa.array([], pa.null()) for name in wanted})
-    versions = pa.concat_tables(tables, promote_options="permissive")
-    order = [(key, "ascending") for key in keys]
-    order += [("updated_at", "descending"), ("_delivery", "ascending")]
-    versions = versions.sort_by(order)
-    versions = versions.append_column("_row", pa.array(range(versions.num_rows), pa.int64()))
-    first = versions.group_by(keys).aggregate([("_row", "min")])["_row_min"]
-    return versions.take(first).drop_columns(["_row", "_delivery"])
+from dataflowfoundry.versions import latest
 
 
 def _total(values: Any) -> int:
@@ -119,6 +95,7 @@ def reconcile(data: Path, *, schema: str = "marts") -> dict[str, Any]:
         for name, query in _WAREHOUSE.items():
             row = conn.execute(query.replace("marts.", f"{schema}.").encode()).fetchone()
             warehouse[name] = int(row[0] or 0) if row else 0
+        placed = attribution(conn, data, deliveries, "marts")
     source = _from_files(data, deliveries)
     # A lost or altered file can hide behind later versions of the same records, so count rows too.
     source["validated_rows"] = sum(
@@ -126,7 +103,10 @@ def reconcile(data: Path, *, schema: str = "marts") -> dict[str, Any]:
         for delivery_id in deliveries
         for path in (data / "validated" / delivery_id).glob("*.parquet")
     )
-    checks = {name: {"source": source[name], "warehouse": warehouse[name]} for name in source}
+    checks: dict[str, dict[str, Any]] = {
+        name: {"source": source[name], "warehouse": warehouse[name]} for name in source
+    }
+    checks.update(placed)
     return {
         "deliveries": len(deliveries),
         "checks": checks,
