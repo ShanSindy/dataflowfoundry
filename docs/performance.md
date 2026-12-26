@@ -90,7 +90,27 @@ full. Maintaining those incrementally would touch every correctness rule and was
 of about 12 s at 3.9 million rows. No indexes were added to the marts: nothing measured pointed to
 them.
 
-## Limits
+## Cost of checking before publishing
+
+Measured on 2026-12-26, `main` at `0aa305f` against [audited publication](decisions/0004-audited-publication.md)
+with the restatement fixes, one run each, one after the other on the same machine. The tables above
+predate this change.
+
+| | standard before | standard after | extended before | extended after |
+|---|---|---|---|---|
+| First build | 6.1 s | 7.1 s | 14.1 s | 18.0 s |
+| Incremental build | 5.7 s | 7.5 s | 12.0 s | 16.7 s |
+| Full rebuild | 6.3 s | 8.5 s | 14.3 s | 19.6 s |
+| Peak memory of the build process | 145 MB | 320 MB | 145 MB | 681 MB |
+| Database size after loading | 276 MB | 276 MB | 933 MB | 933 MB |
+
+`transform` now includes reconciliation (1.4 s and 3.6 s on its own, and the source of most of the
+memory), a copy of the incremental facts and the extra line-level change detection; their separate
+shares were not measured. The DAG still runs `reconcile` afterwards on what was published, so that
+work happens twice. Ingestion and dashboard query times did not change beyond noise. Peak database
+container memory rose from 1.2 GB to 1.7 GB on standard; on extended both reached the 2 GB limit,
+which includes file cache. Reconciliation memory grows with history, so it now bounds `transform`.
+
 
 - One machine, one run per figure, synthetic data with a simple shape.
 - No concurrent dashboard users were simulated.

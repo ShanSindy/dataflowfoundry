@@ -5,7 +5,7 @@ ready, and no compliance claim of any kind.
 
 | Area | Limitation | A next step |
 |---|---|---|
-| Review | No independent code or security review | Have another engineer review it |
+| Review | No review by a second person; AI agent review covered only incremental restatement and publication | Have another engineer review it |
 | Pipeline | One load lock; deliveries load one at a time | Lock per entity or partition |
 | Pipeline | No delete markers; removing records needs reprocessing and a full rebuild | Tombstone records in the contract |
 | Warehouse | An incremental build still costs most of a full one: tests and summary marts cover all history | Maintain marts incrementally and scope data tests to changed rows |
