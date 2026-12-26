@@ -60,16 +60,25 @@ def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
     shipments = current("shipments", "delivered_at", "promised_delivery_date")
     delivered_on = shipments["delivered_at"].cast(pa.date32())
     late = pc.greater(delivered_on, shipments["promised_delivery_date"])
+    refunded = _total(returns["refund_amount_cents"])
+    returned = _total(returns["quantity"])
+    shipped = _total(current("shipment_items", "quantity")["quantity"])
     return {
         "orders": orders.num_rows - len(cancelled),
         "units_ordered": _total(sold["quantity"]),
         "net_sales_cents": _total(pc.subtract(gross, sold["discount_amount_cents"])),
-        "refund_cents": _total(returns["refund_amount_cents"]),
-        "returned_units": _total(returns["quantity"]),
-        "shipped_units": _total(current("shipment_items", "quantity")["quantity"]),
+        "refund_cents": refunded,
+        "returned_units": returned,
+        "shipped_units": shipped,
         "late_shipments": _total(late),
         "stockout_days": _total(pc.equal(current("inventory_snapshots", "on_hand")["on_hand"], 0)),
         "stock_units_moved": _total(current("inventory_movements", "quantity")["quantity"]),
+        # The same returns and shipments again, as attributed to order lines and orders. A record
+        # left behind on the order it moved away from shows here and nowhere above.
+        "line_refund_cents": refunded,
+        "line_returned_units": returned,
+        "line_shipped_units": shipped,
+        "order_shipped_units": shipped,
     }
 
 
@@ -83,6 +92,10 @@ _WAREHOUSE = {
     "late_shipments": "SELECT sum(shipments_late) FROM marts.mart_shipping_daily",
     "stockout_days": "SELECT sum(products_out_of_stock) FROM marts.mart_inventory_daily",
     "stock_units_moved": "SELECT sum(quantity) FROM marts.fct_inventory_movement",
+    "line_refund_cents": "SELECT sum(refund_cents) FROM marts.fct_order_line",
+    "line_returned_units": "SELECT sum(returned_quantity) FROM marts.fct_order_line",
+    "line_shipped_units": "SELECT sum(shipped_quantity) FROM marts.fct_order_line",
+    "order_shipped_units": "SELECT sum(shipped_units) FROM marts.fct_order_fulfillment",
 }
 
 

@@ -3,7 +3,11 @@
 
 with
 {% if is_incremental() %}
-changed as ({{ changed_orders() }}),
+changed as (
+    {{ changed_orders() }}
+    union
+    {{ moved_region_orders() }}
+),
 {% endif %}
 
 ordered as (

@@ -39,6 +39,13 @@ Each delivery gets `load_seq` in commit order. A model remembers the highest val
 next time, rebuilds only the orders (or stock rows) touched by later deliveries, including orders
 whose cost a late product correction changes. Marts and dimensions are rebuilt in full.
 
+A correction can also move things, so two more sets of orders are rewritten:
+
+- every order that any version of a changed record pointed to, so the order that loses a shipment or
+  return is rebuilt along with the one that gains it;
+- orders whose stored region differs from their warehouse's current region, so history follows a
+  warehouse that moves. A test on every build checks this.
+
 `dff transform --full-refresh` rebuilds everything. Use it after reprocessing a delivery in a way
 that removes rows: the incremental models do not delete a record that no longer exists in staging.
 
@@ -48,5 +55,6 @@ quantity and money identities, non-overlapping product versions, a snapshot for 
 snapshot equal to the sum of movements, and mart totals equal to fact totals. A failing check fails
 the build. Models already built before the failure stay replaced; there is no blue/green publish.
 
-`dff reconcile` additionally recomputes nine totals from the validated Parquet files in Python, and
-checks that the files still hold the number of rows recorded as accepted.
+`dff reconcile` additionally recomputes totals from the validated Parquet files in Python and
+compares them with the warehouse, including refunds and shipped units as attributed to order lines
+and orders. It also checks that the files still hold the number of rows recorded as accepted.

@@ -191,3 +191,71 @@ def test_incremental_build_keeps_the_newest_version_when_an_older_one_arrives_la
     for table in FACTS:
         assert incremental[table] == content(table), table
     assert reconcile(data)["failed"] == []
+
+
+def assert_incremental_equals_full_refresh():
+    incremental = {table: content(table) for table in FACTS}
+    transform(full_refresh=True)
+    for table in FACTS:
+        assert incremental[table] == content(table), table
+
+
+def test_reconciliation_notices_a_refund_left_on_the_wrong_order_line(built_scenario):
+    with connect(db_settings("transform")) as conn:
+        conn.execute("UPDATE marts.fct_order_line SET refund_cents = 900 WHERE order_id = 'O2'")
+    assert reconcile(built_scenario / "data")["failed"] == ["line_refund_cents"]
+
+
+def test_moving_a_warehouse_to_another_region_restates_its_facts(built_scenario):
+    write_delivery(built_scenario / "inbox", "2026-01-06", {
+        "regions": [["R2", "South", "2026-01-06T00:00:00Z"]],
+        "warehouses": [["W1", "Warehouse 1", "R2", "2020-01-01", "2026-01-06T01:00:00Z"]],
+    })  # fmt: skip
+    load(built_scenario / "inbox", built_scenario / "data", "2026-01-06")
+    transform()
+
+    assert rows("SELECT DISTINCT region_id, region_name FROM marts.mart_daily_orders") == [
+        ("R2", "South")
+    ]
+    assert reconcile(built_scenario / "data")["failed"] == []
+    assert_incremental_equals_full_refresh()
+
+
+def test_a_return_moved_to_another_order_leaves_nothing_on_the_old_one(built_scenario):
+    # RT1 was recorded against O1; it belongs to O2, whose shipment also arrives late.
+    write_delivery(built_scenario / "inbox", "2026-01-06", {
+        "shipments": [["SH3", "O2", "W1", "northline", "2026-01-03T09:00:00Z", "2026-01-06",
+                       "2026-01-04T09:00:00Z", "2026-01-06T09:00:00Z"]],
+        "shipment_items": [["SH3", "O2", 1, 1, "2026-01-06T09:00:00Z"]],
+        "returns": [["RT1", "O2", 1, 1, "9.00", "wrong_item", "2026-01-05T12:00:00Z",
+                     "2026-01-06T09:00:00Z"]],
+    })  # fmt: skip
+    load(built_scenario / "inbox", built_scenario / "data", "2026-01-06")
+    transform()
+
+    assert rows(
+        "SELECT order_id, line_number, returned_quantity, refund_cents FROM marts.fct_order_line"
+        " WHERE order_id IN ('O1', 'O2') ORDER BY 1, 2"
+    ) == [("O1", 1, 0, 0), ("O1", 2, 0, 0), ("O2", 1, 1, 900)]
+    assert reconcile(built_scenario / "data")["failed"] == []
+    assert_incremental_equals_full_refresh()
+
+
+def test_a_shipment_moved_to_another_order_leaves_the_old_order(built_scenario):
+    # SH2 (one unit, line 2) was booked to O1 by mistake: it carried line 2 of O2.
+    write_delivery(built_scenario / "inbox", "2026-01-06", {
+        "order_items": [["O2", 2, "P2", 1, "5.00", "0.00", "2026-01-06T09:00:00Z"]],
+        "shipments": [["SH2", "O2", "W1", "northline", "2026-01-03T08:00:00Z", "2026-01-04",
+                       "2026-01-05T10:00:00Z", "2026-01-06T09:00:00Z"]],
+        "shipment_items": [["SH2", "O2", 2, 1, "2026-01-06T09:00:00Z"]],
+    })  # fmt: skip
+    load(built_scenario / "inbox", built_scenario / "data", "2026-01-06")
+    transform()
+
+    assert rows("SELECT order_id, shipped_units FROM marts.fct_order_fulfillment ORDER BY 1") == [
+        ("O1", 4),
+        ("O2", 1),
+        ("O3", 0),
+    ]
+    assert reconcile(built_scenario / "data")["failed"] == []
+    assert_incremental_equals_full_refresh()
