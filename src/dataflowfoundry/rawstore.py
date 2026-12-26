@@ -10,13 +10,16 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from dataflowfoundry.contracts import CONTRACT_VERSION, ENTITIES
+from dataflowfoundry.contracts import ENTITIES, SUPPORTED_VERSIONS
 
 MAX_FILE_BYTES = 1_000_000_000
 MAX_MANIFEST_BYTES = 1_000_000
 # A business date, optionally with a suffix for a correction sent later for the same date.
 _DELIVERY_ID = re.compile(r"(\d{4}-\d{2}-\d{2})(-[a-z0-9]{1,16})?")
-_FILENAMES = {entity.filename for entity in ENTITIES}
+_FILENAMES = {
+    version: {entity.filename for entity in ENTITIES if entity.since <= version}
+    for version in SUPPORTED_VERSIONS
+}
 
 
 class DeliveryError(Exception):
@@ -70,8 +73,9 @@ def _manifest_files(manifest: object, delivery_id: str) -> tuple[SourceFile, ...
 
     if not isinstance(manifest, dict) or manifest.get("delivery_id") != delivery_id:
         raise bad("manifest does not name this delivery")
-    if manifest.get("contract_version") != CONTRACT_VERSION:
-        raise bad(f"contract version is not {CONTRACT_VERSION}")
+    version = manifest.get("contract_version")
+    if type(version) is not int or version not in SUPPORTED_VERSIONS:
+        raise bad(f"contract version is not one of {', '.join(map(str, SUPPORTED_VERSIONS))}")
     try:
         files = tuple(
             SourceFile(str(f["name"]), str(f["sha256"]), int(f["bytes"]), int(f["rows"]))
@@ -82,8 +86,8 @@ def _manifest_files(manifest: object, delivery_id: str) -> tuple[SourceFile, ...
     names = [f.name for f in files]
     if not files or len(set(names)) != len(names):
         raise bad("file list is empty or has repeats")
-    if not set(names) <= _FILENAMES:
-        raise bad("manifest names a file outside the contract")
+    if not set(names) <= _FILENAMES[version]:
+        raise bad(f"manifest names a file outside contract version {version}")
     return files
 
 

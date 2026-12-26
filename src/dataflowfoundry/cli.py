@@ -11,6 +11,7 @@ from typing import Any
 import psycopg
 
 from dataflowfoundry.config import ConfigError, db_settings
+from dataflowfoundry.contracts import CONTRACT_VERSION, SUPPORTED_VERSIONS
 from dataflowfoundry.data_dictionary import render
 from dataflowfoundry.db import connect
 from dataflowfoundry.generator import PROFILES, generate
@@ -36,7 +37,13 @@ def _check_source(args: argparse.Namespace) -> object:
 
 
 def _generate(args: argparse.Namespace) -> object:
-    return generate(args.out, PROFILES[args.profile], args.seed, defects=args.defects)
+    return generate(
+        args.out,
+        PROFILES[args.profile],
+        args.seed,
+        defects=args.defects,
+        contract=args.contract,
+    )
 
 
 def _migrate(args: argparse.Namespace) -> object:
@@ -115,6 +122,13 @@ def _parser() -> argparse.ArgumentParser:
     gen.add_argument("--profile", choices=sorted(PROFILES), default="small")
     gen.add_argument("--seed", type=int, default=42)
     gen.add_argument("--defects", action="store_true", help="add invalid rows with an answer key")
+    gen.add_argument(
+        "--contract",
+        type=int,
+        choices=SUPPORTED_VERSIONS,
+        default=CONTRACT_VERSION,
+        help="source contract version; 1 has no procurement",
+    )
     gen.set_defaults(run=_generate)
 
     source = commands.add_parser("check-source", help="verify every delivery against its manifest")

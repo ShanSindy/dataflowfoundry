@@ -118,6 +118,12 @@ def check_row(entity: Entity, row: Mapping[str, Any], delivery_date: date) -> di
         }
         if wrong[kind]:
             raise RowError("wrong_sign", f"quantity for {kind}")
+    elif name == "purchase_order_lines":
+        if clean["cancelled_quantity"] > clean["ordered_quantity"]:
+            raise RowError("cancelled_exceeds_ordered", "cancelled_quantity")
+    elif name == "inbound_shipments":
+        if clean["received_at"] and clean["received_at"] < clean["dispatched_at"]:
+            raise RowError("received_before_dispatched", "received_at")
     elif name == "inventory_snapshots" and clean["snapshot_date"] > delivery_date:
         raise RowError("from_the_future", "snapshot_date is after the delivery date")
     return clean

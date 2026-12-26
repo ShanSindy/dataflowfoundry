@@ -2,6 +2,7 @@ import csv
 import hashlib
 import json
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -229,3 +230,106 @@ def test_each_defect_is_made_from_a_valid_row_so_it_breaks_one_rule(tmp_path):
                 row["product_id"] == "P999999",
             ]
             assert sum(broken) <= 1, row
+
+
+@pytest.fixture(scope="module")
+def buying(tmp_path_factory):
+    """Large enough for every procurement exception to occur."""
+    root = tmp_path_factory.mktemp("buying")
+    generate(root, PROFILES["small"], seed=7)
+    return root, load_all(root)
+
+
+PROCUREMENT = tuple(e.name for e in ENTITIES if e.since == 2)
+
+
+def test_contract_version_1_has_no_procurement_files(tmp_path):
+    generate(tmp_path, PROFILES["fixture"], seed=7, contract=1)
+    rows = load_all(tmp_path)
+    assert not any(rows[name] for name in PROCUREMENT)
+    manifest = json.loads((tmp_path / "2026-01-05" / "manifest.json").read_text())
+    assert manifest["contract_version"] == 1
+
+
+def test_confirmed_receipts_are_stock_that_really_arrived(buying):
+    _, rows = buying
+    moved = defaultdict(int)
+    for row in rows["inventory_movements"]:
+        if row["movement_type"] == "receipt" and row["occurred_at"][:10] > "2026-01-01":
+            moved[(row["occurred_at"][:10], row["warehouse_id"], row["product_id"])] += row[
+                "quantity"
+            ]
+    lines = latest(rows, "purchase_order_lines")
+    headers = latest(rows, "inbound_shipments")
+    confirmed = defaultdict(int)
+    for item in latest(rows, "inbound_shipment_items").values():
+        header = headers[(item["inbound_id"],)]
+        if header["received_at"]:
+            product = lines[(item["po_id"], item["line_number"])]["product_id"]
+            day = header["received_at"][:10]
+            confirmed[(day, header["warehouse_id"], product)] += int(item["quantity"])
+    # Movements also hold the few arrivals that were never confirmed, so never fewer.
+    assert all(moved[key] >= quantity for key, quantity in confirmed.items())
+    explained = sum(confirmed.values()) / sum(moved.values())
+    assert 0.95 < explained <= 1
+
+
+def test_every_procurement_exception_occurs_as_valid_data(buying):
+    _, rows = buying
+    orders = latest(rows, "purchase_orders")
+    lines = latest(rows, "purchase_order_lines")
+    headers = latest(rows, "inbound_shipments")
+    received, shipments = defaultdict(int), defaultdict(set)
+    for item in latest(rows, "inbound_shipment_items").values():
+        key = (item["po_id"], item["line_number"])
+        shipments[key].add(item["inbound_id"])
+        if headers[(item["inbound_id"],)]["received_at"]:
+            received[key] += int(item["quantity"])
+    closed = [k for k, v in lines.items() if orders[(k[0],)]["status"] == "closed"]
+    committed = {
+        k: int(v["ordered_quantity"]) - int(v["cancelled_quantity"]) for k, v in lines.items()
+    }
+    first = {}
+    for row in rows["purchase_order_lines"]:
+        key = (row["po_id"], str(row["line_number"]))
+        first.setdefault(key, row["expected_date"])
+
+    assert any(received[k] < committed[k] for k in closed), "short"
+    assert any(received[k] > committed[k] for k in closed), "over"
+    assert any(len(ids) > 1 for ids in shipments.values()), "partial"
+    assert any(int(v["cancelled_quantity"]) for v in lines.values()), "cancelled"
+    assert any(v["status"] == "cancelled" for v in orders.values()), "cancelled order"
+    assert any(v["status"] == "open" for v in orders.values()), "open order"
+    assert any(v["expected_date"] != first[(k[0], k[1])] for k, v in lines.items()), "revised"
+    assert any(
+        h["received_at"] and h["received_at"][:10] < lines_due(rows, h) for h in headers.values()
+    ), "early"
+    assert any(
+        h["received_at"] and h["received_at"][:10] > lines_due(rows, h) for h in headers.values()
+    ), "late"
+    warehouses = defaultdict(set)
+    for row in rows["purchase_orders"]:
+        warehouses[row["po_id"]].add(row["warehouse_id"])
+    assert any(len(used) > 1 for used in warehouses.values()), "redirected"
+
+
+def lines_due(rows, shipment):
+    """The first expected date ever given on the shipment's order."""
+    return next(
+        r["expected_date"] for r in rows["purchase_order_lines"] if r["po_id"] == shipment["po_id"]
+    )
+
+
+def test_suppliers_differ_in_how_long_they_take(buying):
+    _, rows = buying
+    orders = latest(rows, "purchase_orders")
+    days = defaultdict(list)
+    for header in latest(rows, "inbound_shipments").values():
+        if header["received_at"]:
+            order = orders[(header["po_id"],)]
+            taken = date.fromisoformat(header["received_at"][:10]) - date.fromisoformat(
+                order["ordered_at"][:10]
+            )
+            days[order["supplier_id"]].append(taken.days)
+    means = [sum(v) / len(v) for v in days.values()]
+    assert max(means) - min(means) > 2

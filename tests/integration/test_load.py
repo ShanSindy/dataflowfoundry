@@ -85,6 +85,7 @@ def delivery_state(day):
 
 def test_committed_staging_migration_matches_the_contracts():
     assert (ROOT / "migrations" / "0002_staging.sql").read_text() == staging_ddl()
+    assert (ROOT / "migrations" / "0005_procurement.sql").read_text() == staging_ddl(2)
 
 
 def test_migrating_twice_changes_nothing(migrated):

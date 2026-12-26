@@ -35,6 +35,7 @@ _ARROW = {"int": pa.int64(), "money": pa.int64(), "date": pa.date32(),
 _LINE_REFERENCES = {
     "shipment_items": (("order_id", "line_number"), "order_items"),
     "returns": (("order_id", "line_number"), "order_items"),
+    "inbound_shipment_items": (("po_id", "line_number"), "purchase_order_lines"),
 }
 
 
