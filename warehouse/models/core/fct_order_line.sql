@@ -8,6 +8,8 @@ changed as (
     {{ changed_orders() }}
     union
     {{ restated_orders() }}
+    union
+    {{ moved_region_orders() }}
 ),
 {% endif %}
 

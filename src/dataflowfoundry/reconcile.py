@@ -2,9 +2,10 @@
 
 This is a second implementation in a different language over a different copy of the data, so a
 join that multiplies rows or an incremental run that misses a change shows up as a difference.
+Totals can agree while figures sit in the wrong place, so `attribution` also compares every fact
+row by its key.
 """
 
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -12,35 +13,10 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from dataflowfoundry.attribution import attribution
 from dataflowfoundry.config import db_settings
-from dataflowfoundry.contracts import BY_NAME
 from dataflowfoundry.db import connect
-
-
-def latest(
-    data: Path, deliveries: Iterable[str], entity: str, columns: tuple[str, ...]
-) -> pa.Table:
-    """The current version of every record: newest `updated_at`, first delivery on a tie.
-
-    Stays columnar and reads only what is asked for, so memory grows slowly with the data.
-    """
-    keys = list(BY_NAME[entity].key)
-    wanted = [*keys, "updated_at", *columns]
-    tables = []
-    for number, delivery_id in enumerate(deliveries):
-        path = data / "validated" / delivery_id / f"{entity}.parquet"
-        if path.exists():
-            table = pq.read_table(path, columns=wanted)
-            tables.append(table.append_column("_delivery", pa.repeat(number, table.num_rows)))
-    if not tables:
-        return pa.table({name: pa.array([], pa.null()) for name in wanted})
-    versions = pa.concat_tables(tables, promote_options="permissive")
-    order = [(key, "ascending") for key in keys]
-    order += [("updated_at", "descending"), ("_delivery", "ascending")]
-    versions = versions.sort_by(order)
-    versions = versions.append_column("_row", pa.array(range(versions.num_rows), pa.int64()))
-    first = versions.group_by(keys).aggregate([("_row", "min")])["_row_min"]
-    return versions.take(first).drop_columns(["_row", "_delivery"])
+from dataflowfoundry.versions import latest
 
 
 def _total(values: Any) -> int:
@@ -55,21 +31,33 @@ def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
     cancelled = orders.filter(pc.equal(orders["status"], "cancelled"))["order_id"]
     items = current("order_items", "quantity", "unit_price_cents", "discount_amount_cents")
     sold = items.filter(pc.invert(pc.is_in(items["order_id"], value_set=cancelled)))
+    # An order with no accepted line has nothing to show in the warehouse.
+    with_lines = pc.is_in(orders["order_id"], value_set=items["order_id"].combine_chunks())
+    live = pc.not_equal(orders["status"], "cancelled")
     gross = pc.multiply(sold["unit_price_cents"].cast(pa.int64()), sold["quantity"])
     returns = current("returns", "refund_amount_cents", "quantity")
     shipments = current("shipments", "delivered_at", "promised_delivery_date")
     delivered_on = shipments["delivered_at"].cast(pa.date32())
     late = pc.greater(delivered_on, shipments["promised_delivery_date"])
+    refunded = _total(returns["refund_amount_cents"])
+    returned = _total(returns["quantity"])
+    shipped = _total(current("shipment_items", "quantity")["quantity"])
     return {
-        "orders": orders.num_rows - len(cancelled),
+        "orders": _total(pc.and_(with_lines, live)),
         "units_ordered": _total(sold["quantity"]),
         "net_sales_cents": _total(pc.subtract(gross, sold["discount_amount_cents"])),
-        "refund_cents": _total(returns["refund_amount_cents"]),
-        "returned_units": _total(returns["quantity"]),
-        "shipped_units": _total(current("shipment_items", "quantity")["quantity"]),
+        "refund_cents": refunded,
+        "returned_units": returned,
+        "shipped_units": shipped,
         "late_shipments": _total(late),
         "stockout_days": _total(pc.equal(current("inventory_snapshots", "on_hand")["on_hand"], 0)),
         "stock_units_moved": _total(current("inventory_movements", "quantity")["quantity"]),
+        # The same returns and shipments again, as attributed to order lines and orders. A record
+        # left behind on the order it moved away from shows here and nowhere above.
+        "line_refund_cents": refunded,
+        "line_returned_units": returned,
+        "line_shipped_units": shipped,
+        "order_shipped_units": shipped,
     }
 
 
@@ -83,6 +71,10 @@ _WAREHOUSE = {
     "late_shipments": "SELECT sum(shipments_late) FROM marts.mart_shipping_daily",
     "stockout_days": "SELECT sum(products_out_of_stock) FROM marts.mart_inventory_daily",
     "stock_units_moved": "SELECT sum(quantity) FROM marts.fct_inventory_movement",
+    "line_refund_cents": "SELECT sum(refund_cents) FROM marts.fct_order_line",
+    "line_returned_units": "SELECT sum(returned_quantity) FROM marts.fct_order_line",
+    "line_shipped_units": "SELECT sum(shipped_quantity) FROM marts.fct_order_line",
+    "order_shipped_units": "SELECT sum(shipped_units) FROM marts.fct_order_fulfillment",
 }
 
 
@@ -102,6 +94,7 @@ def reconcile(data: Path) -> dict[str, Any]:
         for name, query in _WAREHOUSE.items():
             row = conn.execute(query.encode()).fetchone()
             warehouse[name] = int(row[0] or 0) if row else 0
+        placed = attribution(conn, data, deliveries, "marts")
     source = _from_files(data, deliveries)
     # A lost or altered file can hide behind later versions of the same records, so count rows too.
     source["validated_rows"] = sum(
@@ -109,7 +102,10 @@ def reconcile(data: Path) -> dict[str, Any]:
         for delivery_id in deliveries
         for path in (data / "validated" / delivery_id).glob("*.parquet")
     )
-    checks = {name: {"source": source[name], "warehouse": warehouse[name]} for name in source}
+    checks: dict[str, dict[str, Any]] = {
+        name: {"source": source[name], "warehouse": warehouse[name]} for name in source
+    }
+    checks.update(placed)
     return {
         "deliveries": len(deliveries),
         "checks": checks,

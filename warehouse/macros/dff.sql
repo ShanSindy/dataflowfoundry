@@ -57,12 +57,34 @@ inner join {{ source('ops', 'delivery') }} as d on d.delivery_id = s.delivery_id
 where d.load_seq > {{ previous_water() }}
 {% endmacro %}
 
-{# Orders touched by anything delivered since this model was last built. #}
+{# Orders touched by anything delivered since this model was last built. A correction can move a
+   record to another order, so this takes the order of every version of a changed record: the one
+   that loses it has to be rewritten too. #}
 {% macro changed_orders() %}
-{% for entity in ['orders', 'order_items', 'shipments', 'shipment_items', 'returns'] %}
-select n.order_id from ({{ newly_loaded(entity) }}) as n
+{% set keys = {'orders': ['order_id'], 'order_items': ['order_id', 'line_number'],
+               'shipments': ['shipment_id'], 'shipment_items': ['shipment_id', 'line_number'],
+               'returns': ['return_id']} %}
+{% for entity, key in keys.items() %}
+select v.order_id from {{ source('staging', entity) }} as v
+where ({% for k in key %}v.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %}) in (
+    select {% for k in key %}n.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %}
+    from ({{ newly_loaded(entity) }}) as n)
 {% if not loop.last %}union{% endif %}
 {% endfor %}
+union
+-- A shipment is rewritten by its header's order, which need not be the order its items name.
+select h.order_id from {{ source('staging', 'shipments') }} as h
+where h.shipment_id in (
+    select n.shipment_id from ({{ newly_loaded('shipment_items') }}) as n)
+{% endmacro %}
+
+{# Orders whose stored region is no longer their warehouse's region. Comparing what was built with
+   the dimension needs no watermark, and a re-sent but unchanged warehouse restates nothing. #}
+{% macro moved_region_orders() %}
+select t.order_id
+from {{ this }} as t
+inner join {{ ref('dim_warehouse') }} as w on w.warehouse_id = t.warehouse_id
+where t.region_id is distinct from w.region_id
 {% endmacro %}
 
 {# Orders whose product cost may have been restated by a newly delivered product version. #}

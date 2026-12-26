@@ -1,6 +1,7 @@
 -- Grain: one row per return.
 -- depends_on: {{ ref('stg_order_items') }}
 -- depends_on: {{ ref('stg_orders') }}
+-- depends_on: {{ ref('dim_warehouse') }}
 {{ config(materialized='incremental', incremental_strategy='delete+insert', unique_key='return_id') }}
 
 with
@@ -9,6 +10,8 @@ changed as (
     {{ changed_orders() }}
     union
     {{ restated_orders() }}
+    union
+    {{ moved_region_orders() }}
 ),
 {% endif %}
 
