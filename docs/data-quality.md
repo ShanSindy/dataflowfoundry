@@ -46,14 +46,15 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
 | Version | Adds | Older deliveries |
 |---|---|---|
 | 1 | Retail sources | - |
-| 2 | Four procurement files (purchase orders, their lines, inbound shipments, their items) | Version 1 still loads unchanged |
+| 2 | Four [procurement](procurement.md) files | Version 1 still loads unchanged |
 
 - **Upgrade:** run `migrate` (adds four staging tables, changes no existing one), rebuild the images,
-  then `transform --data <lake> --full-refresh`. Nothing in the warehouse reads the new tables yet.
+  then `transform --data <lake> --full-refresh`. Version 1 history leaves the procurement models empty.
 - **A sender on the wrong version:** a delivery naming an unsupported version, or a version 1 delivery
   containing a version 2 file, is refused as `manifest_error` before anything is loaded.
-- **Rollback:** run the earlier release. It ignores the extra staging tables. It refuses version 2
-  deliveries, so ask the sender to stay on version 1 meanwhile.
+- **Rollback:** run the earlier release. It ignores the extra staging tables, and its warehouse build
+  no longer publishes the procurement models; the tables left in `marts` then go stale and should be
+  dropped. It refuses version 2 deliveries, so ask the sender to stay on version 1 meanwhile.
 - **Recovery:** restore a [backup](recovery.md) taken before the upgrade, or reprocess from the raw
   copies, which are kept unchanged.
 

@@ -33,8 +33,8 @@ def warehouse(migrated, tmp_path_factory):
     transform(full_refresh=True)
 
 
-def test_there_are_five_dashboards_with_unique_chart_names():
-    assert len(DASHBOARDS) == 5
+def test_there_are_six_dashboards_with_unique_chart_names():
+    assert len(DASHBOARDS) == 6
     names = [f"{slug}/{chart['name']}" for slug, chart in CHARTS]
     assert len(names) == len(set(names))
 
