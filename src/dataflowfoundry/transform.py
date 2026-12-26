@@ -3,7 +3,7 @@
 Candidates are built in the `warehouse` schema, which the BI role cannot read. dbt runs the data
 tests against them and reconciliation compares them with the validated files. Only if both pass are
 they moved into `marts`, in one transaction, so a reader sees the previous build or the new one and
-never a failed or half-built one. Everything happens under the load lock.
+a single query never a failed or half-built one. Everything happens under the load lock.
 
 Statements below build identifiers only from the model files in this repository.
 """
@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,6 +32,12 @@ PROJECT = Path(__file__).resolve().parents[2] / "warehouse"
 PUBLISHED = "marts"
 CANDIDATE = "warehouse"
 _KINDS = {"r": "TABLE", "v": "VIEW"}
+DBT_TIMEOUT = 1800
+# Publication never waits long while holding locks, so readers cannot queue behind it for long and
+# it gives way before PostgreSQL's deadlock check (1 s) can pick a reader as the victim.
+_LOCK_WAIT = "200ms"
+_PUBLISH_PATIENCE = 90.0
+_RETRY_PAUSE = 0.5
 
 
 class TransformError(Exception):
@@ -73,9 +80,15 @@ def _dbt(settings: DbSettings, arguments: list[str], marts_schema: str) -> list[
             DBT_LOG_PATH=f"{work}/logs",
         )
         command = [dbt, *arguments, "--project-dir", str(PROJECT), "--profiles-dir", str(PROJECT)]
-        done = subprocess.run(  # noqa: S603 - fixed command, no input in arguments
-            command, env=env, capture_output=True, text=True, timeout=1800, check=False
-        )
+        setpriv = shutil.which("setpriv")
+        if setpriv:  # dbt must not outlive the process that holds the lock for it
+            command = [setpriv, "--pdeathsig", "KILL", "--", *command]
+        try:
+            done = subprocess.run(  # noqa: S603 - fixed command, no input in arguments
+                command, env=env, capture_output=True, text=True, timeout=DBT_TIMEOUT, check=False
+            )
+        except subprocess.TimeoutExpired:
+            raise TransformError(f"dbt did not finish within {DBT_TIMEOUT} s") from None
         results_path = Path(work) / "target" / "run_results.json"
         results = json.loads(results_path.read_text())["results"] if results_path.exists() else []
     if done.returncode != 0:
@@ -115,11 +128,10 @@ def _prepare_candidates(conn: psycopg.Connection, *, full_refresh: bool) -> None
                 conn.execute(f"ANALYZE {CANDIDATE}.{name}".encode())
 
 
-def _publish(conn: psycopg.Connection) -> None:
-    """Replace every published relation with its candidate, all or nothing."""
+def _swap(conn: psycopg.Connection) -> None:
+    """One attempt to replace every published relation with its candidate, all or nothing."""
     with conn.transaction():
-        # A long dashboard query delays publication; give up rather than queue readers forever.
-        conn.execute("SET LOCAL lock_timeout = '90s'")
+        conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_WAIT}'".encode())
         built, published = _relations(conn, CANDIDATE), _relations(conn, PUBLISHED)
         for name in _published_models():
             if name not in built:
@@ -130,6 +142,30 @@ def _publish(conn: psycopg.Connection) -> None:
             conn.execute(f"GRANT SELECT ON {PUBLISHED}.{name} TO dff_bi".encode())
 
 
+def _publish(conn: psycopg.Connection) -> None:
+    """Publish when readers allow it. A busy relation releases everything and tries again."""
+    deadline = time.monotonic() + _PUBLISH_PATIENCE
+    while True:
+        try:
+            return _swap(conn)
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+            if time.monotonic() >= deadline:
+                raise  # an OperationalError: the run is retried
+            time.sleep(_RETRY_PAUSE)
+
+
+def _publish_shapes(conn: psycopg.Connection, names: list[str]) -> None:
+    """Add missing relations to `marts` without any figures in them."""
+    with conn.transaction():
+        built = _relations(conn, CANDIDATE)
+        for name in names:
+            if built[name] == "VIEW":  # the live views over operational history
+                conn.execute(f"ALTER VIEW {CANDIDATE}.{name} SET SCHEMA {PUBLISHED}".encode())
+            else:
+                conn.execute(f"CREATE TABLE {PUBLISHED}.{name} (LIKE {CANDIDATE}.{name})".encode())
+            conn.execute(f"GRANT SELECT ON {PUBLISHED}.{name} TO dff_bi".encode())
+
+
 def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[str, Any]:
     """Build and publish. With `data`, publication also requires the candidates to reconcile."""
     settings = db_settings("transform")
@@ -137,7 +173,11 @@ def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[s
     failed: list[str] = []
     with _load_lock(settings) as conn:
         _prepare_candidates(conn, full_refresh=full_refresh)
-        results = _dbt(settings, arguments, CANDIDATE)
+        try:
+            results = _dbt(settings, arguments, CANDIDATE)
+        except TransformError:
+            conn.execute("SELECT 1")  # a lost database raises here, and that is worth retrying
+            raise
         if data is not None:
             failed = reconcile(data, schema=CANDIDATE)["failed"]
         if not failed:
@@ -153,10 +193,11 @@ def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[s
 
 
 def init_warehouse() -> dict[str, list[str]]:
-    """Build the models that do not exist yet, so BI setup works before the first load.
+    """Create the models that do not exist yet, so BI setup works before the first load.
 
-    On a new deployment staging is empty, so the new tables are empty. Models that already
-    exist are not selected, so a loaded warehouse is left alone.
+    Only `transform` checks figures, so only it may put any in front of a reader. The models are
+    built as candidates to learn their columns, and missing tables are published empty, even when
+    data has been loaded. Models that already exist are left alone.
     """
     settings = db_settings("transform")
     with _load_lock(settings) as conn:
@@ -167,5 +208,8 @@ def init_warehouse() -> dict[str, list[str]]:
             if path.stem not in existing[CANDIDATE if path.parent.name == "staging" else PUBLISHED]
         )
         if missing:
-            _dbt(settings, ["run", "--select", *missing], PUBLISHED)
+            _prepare_candidates(conn, full_refresh=True)
+            _dbt(settings, ["run"], CANDIDATE)
+            _publish_shapes(conn, [name for name in missing if name in _published_models()])
+            _prepare_candidates(conn, full_refresh=True)  # drop what was only needed for shape
     return {"created": missing}

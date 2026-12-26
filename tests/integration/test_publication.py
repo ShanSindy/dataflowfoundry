@@ -1,14 +1,22 @@
 """Dashboards see a build only after it has passed its checks, and never a part of one."""
 
+import os
+import signal
+import subprocess
+import sys
 import threading
+import time
+from pathlib import Path
 
 import psycopg
 import pytest
 
+from dataflowfoundry import cli
 from dataflowfoundry import transform as module
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.db import connect
-from dataflowfoundry.transform import TransformError, transform
+from dataflowfoundry.load import LOAD_LOCK
+from dataflowfoundry.transform import TransformError, init_warehouse, transform
 
 from .deliveries import write_delivery
 from .test_warehouse import FACTS, content, load, rows
@@ -131,3 +139,106 @@ def test_readers_see_the_old_or_the_new_build_and_never_neither(built_scenario):
     assert errors == []
     assert seen <= {4900, 6100}
     assert 6100 in seen or rows(NET_SALES) == [(6100,)]
+
+
+def test_initialising_the_warehouse_never_publishes_unchecked_figures(built_scenario):
+    with connect(db_settings("transform")) as conn:
+        for table in PUBLISHED:
+            conn.execute(f"DROP TABLE marts.{table}")
+
+    created = init_warehouse()["created"]
+
+    assert set(PUBLISHED) <= set(created)
+    counts = {t: rows(f"SELECT count(*) FROM marts.{t}", role="bi")[0][0] for t in PUBLISHED}
+    assert counts == dict.fromkeys(PUBLISHED, 0)
+    assert transform(built_scenario / "data")["published"]  # and the next build fills them
+    assert rows(NET_SALES, role="bi") == [(4900,)]
+
+
+def test_a_long_reader_delays_publication_without_blocking_anyone_else(built_scenario):
+    add_an_order(built_scenario)
+    publisher_blocked = (
+        "SELECT count(*) FROM pg_locks WHERE NOT granted"
+        " AND relation = 'marts.mart_shipping_daily'::regclass"
+    )
+    outcome = []
+    builder = threading.Thread(target=lambda: outcome.append(transform(built_scenario / "data")))
+    with connect(db_settings("bi")) as reader:
+        # The last relation to be swapped stays locked by this open transaction...
+        reader.execute("SELECT count(*) FROM marts.mart_shipping_daily")
+        builder.start()
+        wait_for(lambda: rows(publisher_blocked)[0][0] > 0, 120)
+        # ...and while the publisher waits for it, someone else asks for a table swapped early.
+        with connect(db_settings("bi")) as bystander:
+            bystander.execute("SET statement_timeout = '5s'")
+            assert bystander.execute("SELECT count(*) > 0 FROM marts.dim_date").fetchone() == (
+                True,
+            )
+        # The long reader can go on to read it too, with no deadlock.
+        reader.execute("SET statement_timeout = '10s'")
+        assert reader.execute("SELECT count(*) > 0 FROM marts.dim_date").fetchone() == (True,)
+    builder.join(timeout=120)
+
+    assert [r["published"] for r in outcome] == [True]
+    assert rows(NET_SALES, role="bi") == [(6100,)]
+
+
+def test_loads_wait_while_candidates_are_checked(built_scenario, monkeypatch):
+    check, free = module.reconcile, []
+
+    def observed(data, **options):
+        free.append(rows(f"SELECT pg_try_advisory_xact_lock({LOAD_LOCK})")[0][0])
+        return check(data, **options)
+
+    monkeypatch.setattr(module, "reconcile", observed)
+    transform(built_scenario / "data")
+
+    assert free == [False]
+
+
+def test_a_held_back_build_is_reported_as_a_failed_step(built_scenario):
+    add_an_order(built_scenario)
+    (built_scenario / "data" / "validated" / "2026-01-02" / "order_items.parquet").unlink()
+
+    assert cli.main(["transform", "--data", str(built_scenario / "data")]) == 1
+
+    last = "SELECT outcome FROM ops.step ORDER BY step_id DESC LIMIT 1"
+    assert rows(last, role="ingest") == [("failed",)]
+
+
+def dbt_processes():
+    found = []
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            command = (entry / "cmdline").read_bytes().split(b"\0")
+            state = (entry / "stat").read_text().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            continue
+        if state != "Z" and any(part.endswith(b"/dbt") for part in command[:3]):
+            found.append(int(entry.name))
+    return found
+
+
+def wait_for(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.05)
+
+
+def test_dbt_does_not_outlive_a_killed_pipeline_process(built_scenario):
+    data = str(built_scenario / "data")
+    parent = subprocess.Popen(  # noqa: S603 - fixed command
+        [sys.executable, "-m", "dataflowfoundry", "transform", "--data", data],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        wait_for(dbt_processes, 60)
+        os.kill(parent.pid, signal.SIGKILL)
+        parent.wait(timeout=30)
+        wait_for(lambda: not dbt_processes(), 5)
+    finally:
+        parent.kill()
+        for pid in dbt_processes():
+            os.kill(pid, signal.SIGKILL)

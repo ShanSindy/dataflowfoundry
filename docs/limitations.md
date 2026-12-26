@@ -11,6 +11,7 @@ ready, and no compliance claim of any kind.
 | Warehouse | An incremental build still costs most of a full one: tests and summary marts cover all history | Maintain marts incrementally and scope data tests to changed rows |
 | Warehouse | While a build keeps failing, dashboards go on showing the last published figures; only the Data operations dashboard says so | Show the age of the published build on every dashboard |
 | Quality | Rules are code; changing a contract means a code change | Versioned contracts with migration rules |
+| Warehouse | Charts loaded during a publication can come from two builds | Version the published build and query one version |
 | Orchestration | No alerting; failures show in the UI only | A local notification on failure |
 | Testing | CI starts the database and Superset and runs the DAG once on a tiny dataset; it does not render dashboards, run the Airflow scheduler or test recovery | Browser checks of the dashboards in CI |
 | Dashboards | Delay rate for recent weeks is biased low | Report by cohort once deliveries mature |

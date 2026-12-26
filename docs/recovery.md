@@ -42,7 +42,7 @@ then succeeded. No action was needed.
 | `quality_threshold` | Read the quarantine file; the source needs fixing |
 | `conflict` | The source changed a delivery already loaded; send the change as a new delivery |
 | `storage_error` | Free space, then run again |
-| A data test or reconciliation fails the build | Nothing is published; dashboards keep the last good build. Fix the data with a correction delivery |
+| A data test or reconciliation fails the build | Nothing is published; dashboards keep the last good build. Fix the data with a correction delivery. If it was a `--full-refresh`, repeat it as one |
 
 A correction is a delivery **dated after** the one it corrects, carrying a later `updated_at`. A
 delivery cannot contain a version dated after itself, and an older version is stored but ignored.
