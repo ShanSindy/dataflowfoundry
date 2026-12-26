@@ -17,8 +17,7 @@ from dataflowfoundry.generator import PROFILES, generate
 from dataflowfoundry.load import pending_deliveries, process_delivery, process_inbox
 from dataflowfoundry.migrate import migrate
 from dataflowfoundry.rawstore import DeliveryError, read_delivery
-from dataflowfoundry.reconcile import reconcile
-from dataflowfoundry.transform import TransformError, init_warehouse, transform
+from dataflowfoundry.transform import TransformError, check_published, init_warehouse, transform
 
 TEMPORARY = 75  # EX_TEMPFAIL: worth retrying
 
@@ -104,7 +103,7 @@ def _init_warehouse(args: argparse.Namespace) -> object:
 
 
 def _reconcile(args: argparse.Namespace) -> object:
-    return _recorded("reconcile", lambda: reconcile(args.data))
+    return _recorded("reconcile", lambda: check_published(args.data))
 
 
 def _parser() -> argparse.ArgumentParser:

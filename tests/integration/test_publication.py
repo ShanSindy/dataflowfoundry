@@ -74,6 +74,25 @@ def test_totals_that_do_not_reconcile_are_not_published(built_scenario):
     assert published() == before
 
 
+def test_figures_filed_in_the_wrong_place_are_not_published(built_scenario, monkeypatch):
+    """Every total still agrees, so only the row by row comparison can hold the build back."""
+    before = published()
+    add_an_order(built_scenario)
+    build = module._dbt
+
+    def misfiled(settings, arguments, schema):
+        results = build(settings, arguments, schema)
+        with connect(settings) as conn:
+            conn.execute(f"UPDATE {schema}.fct_shipment SET carrier = 'someone else'".encode())
+        return results
+
+    monkeypatch.setattr(module, "_dbt", misfiled)
+    result = transform(built_scenario / "data")
+
+    assert (result["published"], result["failed"]) == (False, ["shipment_attribution"])
+    assert published() == before
+
+
 def test_a_passing_build_is_published_and_leaves_no_candidates(built_scenario):
     add_an_order(built_scenario)
 
@@ -194,6 +213,22 @@ def test_loads_wait_while_candidates_are_checked(built_scenario, monkeypatch):
     transform(built_scenario / "data")
 
     assert free == [False]
+
+
+def test_a_standalone_check_waits_for_a_load_or_build_to_finish(built_scenario):
+    outcome = []
+    check = threading.Thread(
+        target=lambda: outcome.append(module.check_published(built_scenario / "data"))
+    )
+    waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = 'advisory'"
+    with connect(db_settings("ingest")) as loader:
+        loader.execute("SELECT pg_advisory_xact_lock(%s)", (LOAD_LOCK,))
+        check.start()
+        wait_for(lambda: rows(waiting)[0][0] > 0, 30)
+        assert outcome == []
+    check.join(timeout=120)
+
+    assert [result["failed"] for result in outcome] == [[]]
 
 
 def test_a_held_back_build_is_reported_as_a_failed_step(built_scenario):

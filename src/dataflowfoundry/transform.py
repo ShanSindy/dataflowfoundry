@@ -202,6 +202,12 @@ def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[s
     }
 
 
+def check_published(data: Path) -> dict[str, Any]:
+    """Reconcile what readers see, with no load or build able to change either side meanwhile."""
+    with _load_lock(db_settings("transform")):
+        return reconcile(data)
+
+
 def init_warehouse() -> dict[str, list[str]]:
     """Create the models that do not exist yet, so BI setup works before the first load.
 

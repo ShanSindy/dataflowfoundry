@@ -95,7 +95,7 @@ def reconcile(data: Path, *, schema: str = "marts") -> dict[str, Any]:
         for name, query in _WAREHOUSE.items():
             row = conn.execute(query.replace("marts.", f"{schema}.").encode()).fetchone()
             warehouse[name] = int(row[0] or 0) if row else 0
-        placed = attribution(conn, data, deliveries, "marts")
+        placed = attribution(conn, data, deliveries, schema)
     source = _from_files(data, deliveries)
     # A lost or altered file can hide behind later versions of the same records, so count rows too.
     source["validated_rows"] = sum(

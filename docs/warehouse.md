@@ -81,3 +81,4 @@ Totals can agree while figures sit in the wrong place, so it also recomputes eve
 files, every column except the build watermark, including the product version in force, and counts
 the rows that differ, naming some of their keys. The dimensions and marts are not compared row by
 row: marts are summaries rebuilt from those facts and are checked by total only.
+A standalone `reconcile` takes the load lock, so it never compares a half-applied load or build.
