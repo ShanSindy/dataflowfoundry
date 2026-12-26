@@ -2,6 +2,7 @@
 
 import pytest
 
+from dataflowfoundry import attribution
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.db import connect
 from dataflowfoundry.load import process_delivery
@@ -9,7 +10,7 @@ from dataflowfoundry.reconcile import reconcile
 from dataflowfoundry.transform import transform
 
 from .deliveries import write_delivery
-from .test_warehouse import assert_incremental_equals_full_refresh, load, rows
+from .test_warehouse import FACTS, assert_incremental_equals_full_refresh, load, rows
 from .test_warehouse import built_scenario as built_scenario
 
 pytestmark = pytest.mark.integration
@@ -52,6 +53,32 @@ MISPLACED = {
         "movement_attribution",
         "UPDATE marts.fct_inventory_movement SET product_id ="
         " CASE movement_id WHEN 'M1' THEN 'P2' ELSE 'P1' END WHERE movement_id IN ('M1', 'M2')",
+    ),
+    "gross and discount both raised": (
+        "order_line_attribution",
+        "UPDATE marts.fct_order_line SET gross_cents = gross_cents + 100,"
+        " discount_cents = discount_cents + 100",
+    ),
+    "line filed under another product version": (
+        "order_line_attribution",
+        "UPDATE marts.fct_order_line SET product_key = 'other' WHERE order_id = 'O1'",
+    ),
+    "on-time flag inverted": (
+        "order_attribution",
+        "UPDATE marts.fct_order_fulfillment SET is_on_time = NOT is_on_time",
+    ),
+    "promised delivery date moved": (
+        "shipment_attribution",
+        "UPDATE marts.fct_shipment SET promised_delivery_date = promised_delivery_date + 1",
+    ),
+    "stockout flag inverted": (
+        "snapshot_attribution",
+        "UPDATE marts.fct_inventory_snapshot SET is_stockout = NOT is_stockout",
+    ),
+    "a fact row repeated": (
+        "movement_attribution",
+        "INSERT INTO marts.fct_inventory_movement SELECT * FROM marts.fct_inventory_movement"
+        " WHERE movement_id = 'M1'",
     ),
     "stock swapped between products": (
         "snapshot_attribution",
@@ -137,3 +164,40 @@ def test_replaying_a_delivery_from_raw_changes_no_attribution(built_scenario):
     assert (again["outcome"], replayed["outcome"]) == ("already_loaded", "loaded")
     assert reconcile(data)["failed"] == []
     assert_incremental_equals_full_refresh()
+
+
+def test_every_column_of_every_fact_is_compared(built_scenario, monkeypatch):
+    compared, compare = {}, attribution._compare
+
+    def recorded(conn, table, key, columns):
+        compared[table.split(".")[1]] = set(columns)
+        return compare(conn, table, key, columns)
+
+    monkeypatch.setattr(attribution, "_compare", recorded)
+    reconcile(built_scenario / "data")
+
+    for table in FACTS:
+        built = rows(
+            "SELECT column_name FROM information_schema.columns"
+            f" WHERE table_schema = 'marts' AND table_name = '{table}'"
+        )
+        assert compared[table] == {name for (name,) in built} - {"load_seq"}, table
+
+
+@pytest.mark.parametrize("region", ["NA", "null", "nan", "NULL", "-nan"])
+def test_an_id_that_looks_like_a_missing_value_is_still_an_id(clean_db, tmp_path, region):
+    at = "2026-01-01T00:00:00Z"
+    write_delivery(tmp_path / "inbox", "2026-01-01", {
+        "regions": [[region, "North America", at]],
+        "warehouses": [["W1", "Warehouse 1", region, "2020-01-01", at]],
+        "suppliers": [["S1", "Supplier 1", at]],
+        "categories": [["C1", "Tools", at]],
+        "products": [["P1", "SKU1", "Product 1", "C1", "S1", "10.00", "4.00", "USD", at]],
+        "customers": [["CU1", "Customer 1", region, "consumer", at]],
+        "orders": [["O1", "CU1", "W1", at, "2026-01-03", "placed", "USD", at]],
+        "order_items": [["O1", 1, "P1", 1, "10.00", "0.00", at]],
+    })  # fmt: skip
+    load(tmp_path / "inbox", tmp_path / "data", "2026-01-01")
+    transform(full_refresh=True)
+
+    assert reconcile(tmp_path / "data")["failed"] == []

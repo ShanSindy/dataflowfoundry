@@ -1,12 +1,15 @@
 """Compare every fact row, by its key, with the same row recomputed from the validated files.
 
 Totals agree when a refund sits on the wrong line or stock under the wrong product. This rebuilds
-who each figure belongs to, including the product cost in force at the time, in pyarrow rather than
-SQL, and counts the rows that differ.
+every column of every fact (except the build's own watermark) in pyarrow rather than SQL, including
+the product version in force at the time. The database only does the matching: the recomputed rows
+are copied into a temporary table and compared with `EXCEPT ALL`, so Python never holds the
+warehouse's rows.
 
 Queries here are built only from the names in this file; `schema` is never taken from input.
 """
 
+import hashlib
 import io
 from collections.abc import Iterator
 from pathlib import Path
@@ -21,8 +24,27 @@ import pyarrow.parquet as pq
 from dataflowfoundry.versions import latest
 
 _EXAMPLES = 5
+_BATCH = 100_000
 _BEFORE_ANYTHING = -(2**62)
 _DAY = 86_400
+_SQL_TYPES = {pa.int64(): "bigint", pa.string(): "text", pa.bool_(): "boolean", pa.date32(): "date"}
+# How a warehouse column is read where it is not simply itself: times as epoch seconds and hours
+# as hundredths, so both sides are exact integers.
+_READ_AS = {
+    **{
+        name: f"extract(epoch from {name})::bigint"
+        for name in (
+            "ordered_at",
+            "occurred_at",
+            "first_shipped_at",
+            "completed_at",
+            "shipped_at",
+            "delivered_at",
+        )
+    },
+    "fulfillment_hours": "(fulfillment_hours * 100)::bigint",
+    "transit_hours": "(transit_hours * 100)::bigint",
+}
 
 Expected = tuple[str, str, tuple[str, ...], pa.Table]  # check, fact table, key, rows
 
@@ -36,48 +58,54 @@ def _utc_date(column: pa.ChunkedArray) -> pa.ChunkedArray:
     return column.cast(pa.date32(), safe=False)
 
 
-def _cost_at(probes: pa.Table, versions: pa.Table, *, same_instant_applies: bool) -> pa.Table:
-    """Add `unit_cost_cents`: the cost in force for each probe's `product_id` at its `at` second.
+def _centihours(start: pa.ChunkedArray, end: pa.ChunkedArray) -> pa.ChunkedArray:
+    """Hours between two epoch seconds, times 100, rounded half away from zero like PostgreSQL."""
+    seconds = pc.subtract(end, start)
+    magnitude = pc.divide(pc.add(pc.multiply(pc.abs(seconds), 100), 1800), 3600)
+    return pc.multiply(pc.sign(seconds).cast(pa.int64()), magnitude)
+
+
+def _priced(probes: pa.Table, versions: pa.Table, *, same_instant_applies: bool) -> pa.Table:
+    """Add the product version in force for each probe's `product_id` at its `at` second.
 
     A product's first version also covers all earlier time, as in `dim_product`. Probes and
-    versions are sorted together, so each probe takes the cost of the version before it.
+    versions are sorted together, so each probe takes the version before it.
     """
     first = versions.group_by(["product_id"]).aggregate([("updated_at", "min")])
     versions = versions.join(first, keys="product_id")
-    updated = _seconds(versions["updated_at"])
     is_first = pc.equal(versions["updated_at"], versions["updated_at_min"])
+    rows = versions.num_rows
     priced = pa.table(
         {
             "product_id": versions["product_id"],
-            "at": pc.if_else(is_first, _BEFORE_ANYTHING, updated),
-            "_order": pa.repeat(0 if same_instant_applies else 1, versions.num_rows),
-            "unit_cost_cents": versions["unit_cost_cents"],
+            "at": pc.if_else(is_first, _BEFORE_ANYTHING, _seconds(versions["updated_at"])),
+            "_order": pa.repeat(0 if same_instant_applies else 1, rows),
+            "_version": pa.array(range(rows), pa.int64()),
+            "_probe": pa.nulls(rows, pa.int64()),
         }
     )
-    probes = probes.append_column(
-        "_order", pa.repeat(1 if same_instant_applies else 0, probes.num_rows)
-    )
-    nothing = pa.nulls(probes.num_rows, pa.int64())
-    priced = priced.append_column("_probe", pa.nulls(priced.num_rows, pa.int64()))
-    probes = probes.append_column("_probe", pa.array(range(probes.num_rows), pa.int64()))
+    count = probes.num_rows
+    probes = probes.append_column("_probe", pa.array(range(count), pa.int64()))
     unpriced = pa.table(
         {
             "product_id": probes["product_id"],
             "at": probes["at"],
-            "_order": probes["_order"],
-            "unit_cost_cents": nothing,
+            "_order": pa.repeat(1 if same_instant_applies else 0, count),
+            "_version": pa.nulls(count, pa.int64()),
             "_probe": probes["_probe"],
         }
     )
     together = pa.concat_tables([priced, unpriced], promote_options="permissive").sort_by(
         [("product_id", "ascending"), ("at", "ascending"), ("_order", "ascending")]
     )
-    filled = pc.fill_null_forward(together["unit_cost_cents"])
-    together = together.set_column(
-        together.schema.get_field_index("unit_cost_cents"), "unit_cost_cents", filled
-    )
-    costs = together.filter(pc.is_valid(together["_probe"])).select(["_probe", "unit_cost_cents"])
-    return probes.join(costs, keys="_probe").drop_columns(["_probe", "_order", "at"])
+    filled = pc.fill_null_forward(together["_version"])
+    together = together.set_column(together.schema.get_field_index("_version"), "_version", filled)
+    found = together.filter(pc.is_valid(together["_probe"])).select(["_probe", "_version"])
+    matched = probes.join(found, keys="_probe")
+    version = matched["_version"]
+    for name in ("unit_cost_cents", "product_key"):
+        matched = matched.append_column(name, versions[name].take(version))
+    return matched.drop_columns(["_probe", "_version", "at"])
 
 
 def _sum_by(table: pa.Table, keys: list[str], column: str, name: str) -> pa.Table:
@@ -107,8 +135,9 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
             "customer_id": orders["customer_id"],
             "warehouse_id": orders["warehouse_id"],
             "order_date": _utc_date(orders["ordered_at"]),
-            "at": _seconds(orders["ordered_at"]),
+            "ordered_at": _seconds(orders["ordered_at"]),
             "promised_ship_date": orders["promised_ship_date"],
+            "order_status": orders["status"],
             "is_cancelled": pc.equal(orders["status"], "cancelled"),
         }
     ).join(warehouses, keys="warehouse_id", join_type="inner")
@@ -117,8 +146,9 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
     )
     shipped_items = current("shipment_items", "order_id", "quantity")
     returns = current(
-        "returns", "order_id", "line_number", "quantity", "refund_amount_cents", "returned_at"
-    )
+        "returns", "order_id", "line_number", "quantity", "refund_amount_cents", "returned_at",
+        "reason",
+    )  # fmt: skip
 
     line_key = ["order_id", "line_number"]
     gross = pc.multiply(items["unit_price_cents"], items["quantity"])
@@ -128,10 +158,14 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
             "line_number": items["line_number"],
             "product_id": items["product_id"],
             "quantity": items["quantity"],
+            "unit_price_cents": items["unit_price_cents"],
+            "gross_cents": gross,
+            "discount_cents": items["discount_amount_cents"],
             "net_cents": pc.subtract(gross, items["discount_amount_cents"]),
         }
     ).join(orders, keys="order_id", join_type="inner")
-    lines = _cost_at(lines, versions, same_instant_applies=True)
+    lines = lines.append_column("at", lines["ordered_at"])
+    lines = _priced(lines, versions, same_instant_applies=True)
     lines = lines.join(
         _sum_by(shipped_items, line_key, "quantity", "shipped_quantity"), keys=line_key
     )
@@ -140,52 +174,86 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
     lines = lines.join(returned, keys=line_key).join(refunded, keys=line_key)
     for name in ("shipped_quantity", "returned_quantity", "refund_cents"):
         lines = _zero_if_missing(lines, name)
+    cogs = pc.multiply(lines["shipped_quantity"], lines["unit_cost_cents"])
+    lines = lines.append_column("cogs_cents", cogs)
     yield "order_line_attribution", "fct_order_line", tuple(line_key), lines.select(
-        [*line_key, "order_date", "customer_id", "product_id", "warehouse_id", "region_id",
-         "is_cancelled", "quantity", "net_cents", "unit_cost_cents", "shipped_quantity",
-         "returned_quantity", "refund_cents"]
+        [*line_key, "order_date", "ordered_at", "customer_id", "warehouse_id", "region_id",
+         "product_id", "product_key", "order_status", "is_cancelled", "quantity",
+         "unit_price_cents", "gross_cents", "discount_cents", "net_cents", "unit_cost_cents",
+         "shipped_quantity", "cogs_cents", "returned_quantity", "refund_cents"]
     )  # fmt: skip
-
-    ordered = _sum_by(items, ["order_id"], "quantity", "ordered_units")
-    fulfilment = orders.join(ordered, keys="order_id", join_type="inner").join(
-        _sum_by(shipped_items, ["order_id"], "quantity", "shipped_units"), keys="order_id"
-    )
-    fulfilment = _zero_if_missing(fulfilment, "shipped_units")
-    yield "order_attribution", "fct_order_fulfillment", ("order_id",), fulfilment.select(
-        ["order_id", "order_date", "warehouse_id", "region_id", "is_cancelled",
-         "promised_ship_date", "ordered_units", "shipped_units"]
-    )  # fmt: skip
-    del fulfilment, orders, ordered
 
     shipments = current(
         "shipments", "order_id", "warehouse_id", "carrier", "shipped_at",
         "promised_delivery_date", "delivered_at",
     )  # fmt: skip
-    delivered = _utc_date(shipments["delivered_at"])
-    late = pc.fill_null(pc.greater(delivered, shipments["promised_delivery_date"]), False)
+    ordered = _sum_by(items, ["order_id"], "quantity", "ordered_units")
+    fulfilment = orders.join(ordered, keys="order_id", join_type="inner").join(
+        _sum_by(shipped_items, ["order_id"], "quantity", "shipped_units"), keys="order_id"
+    )
+    fulfilment = _zero_if_missing(fulfilment, "shipped_units")
+    times = shipments.group_by(["order_id"]).aggregate(
+        [("shipped_at", "min"), ("shipped_at", "max")]
+    )
+    times = pa.table(
+        {
+            "order_id": times["order_id"],
+            "first_shipped_at": _seconds(times["shipped_at_min"]),
+            "last_shipped_at": _seconds(times["shipped_at_max"]),
+        }
+    )
+    fulfilment = fulfilment.join(times, keys="order_id")
+    complete = pc.and_(
+        pc.invert(fulfilment["is_cancelled"]),
+        pc.greater_equal(fulfilment["shipped_units"], fulfilment["ordered_units"]),
+    )
+    completed = pc.if_else(complete, fulfilment["last_shipped_at"], pa.scalar(None, pa.int64()))
+    completed_date = completed.cast(pa.timestamp("s", tz="UTC")).cast(pa.date32(), safe=False)
+    on_time = pc.less_equal(completed_date, fulfilment["promised_ship_date"])
+    fulfilment = (
+        fulfilment.append_column("completed_at", completed)
+        .append_column("fulfillment_hours", _centihours(fulfilment["ordered_at"], completed))
+        .append_column("is_on_time", pc.fill_null(on_time, False))
+    )
+    yield "order_attribution", "fct_order_fulfillment", ("order_id",), fulfilment.select(
+        ["order_id", "order_date", "ordered_at", "promised_ship_date", "warehouse_id", "region_id",
+         "is_cancelled", "ordered_units", "shipped_units", "first_shipped_at", "completed_at",
+         "fulfillment_hours", "is_on_time"]
+    )  # fmt: skip
+    del fulfilment, orders, ordered, times
+
+    shipped_at, delivered_at = (
+        _seconds(shipments["shipped_at"]),
+        _seconds(shipments["delivered_at"]),
+    )
+    delivered_date = _utc_date(shipments["delivered_at"])
+    late = pc.greater(delivered_date, shipments["promised_delivery_date"])
     parcels = pa.table(
         {
             "shipment_id": shipments["shipment_id"],
             "order_id": shipments["order_id"],
             "warehouse_id": shipments["warehouse_id"],
             "carrier": shipments["carrier"],
+            "shipped_at": shipped_at,
             "shipped_date": _utc_date(shipments["shipped_at"]),
-            "delivered_date": delivered,
-            "is_late": late,
+            "promised_delivery_date": shipments["promised_delivery_date"],
+            "delivered_at": delivered_at,
+            "delivered_date": delivered_date,
+            "is_delivered": pc.is_valid(delivered_at),
+            "is_late": pc.fill_null(late, False),
+            "transit_hours": _centihours(shipped_at, delivered_at),
         }
     ).join(warehouses, keys="warehouse_id", join_type="inner")
     parcels = parcels.join(
         _sum_by(shipped_items, ["shipment_id"], "quantity", "units"), keys="shipment_id"
     )
-    yield (
-        "shipment_attribution",
-        "fct_shipment",
-        ("shipment_id",),
-        _zero_if_missing(parcels, "units"),
-    )
+    parcels = _zero_if_missing(parcels, "units")
+    yield "shipment_attribution", "fct_shipment", ("shipment_id",), parcels
     del parcels, shipments, shipped_items
 
-    parents = lines.select([*line_key, "product_id", "warehouse_id", "region_id"])
+    parents = lines.select(
+        [*line_key, "product_id", "product_key", "warehouse_id", "region_id", "order_date"]
+    )
     returned_lines = pa.table(
         {
             "return_id": returns["return_id"],
@@ -194,12 +262,16 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
             "returned_date": _utc_date(returns["returned_at"]),
             "quantity": returns["quantity"],
             "refund_cents": returns["refund_amount_cents"],
+            "reason": returns["reason"],
         }
     ).join(parents, keys=line_key, join_type="inner")
     yield "return_attribution", "fct_return", ("return_id",), returned_lines
     del returned_lines, parents, lines, items, returns
 
-    moves = current("inventory_movements", "warehouse_id", "product_id", "quantity", "occurred_at")
+    moves = current(
+        "inventory_movements", "warehouse_id", "product_id", "movement_type", "quantity",
+        "occurred_at",
+    )  # fmt: skip
     yield (
         "movement_attribution",
         "fct_inventory_movement",
@@ -209,7 +281,9 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
                 "movement_id": moves["movement_id"],
                 "warehouse_id": moves["warehouse_id"],
                 "product_id": moves["product_id"],
+                "movement_type": moves["movement_type"],
                 "occurred_date": _utc_date(moves["occurred_at"]),
+                "occurred_at": _seconds(moves["occurred_at"]),
                 "quantity": moves["quantity"],
             }
         ),
@@ -221,63 +295,79 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
     stock_key = ["snapshot_date", "warehouse_id", "product_id"]
     end_of_day = pc.multiply(pc.add(midnight, 1), _DAY)
     stock = stock.select([*stock_key, "on_hand"]).append_column("at", end_of_day)
-    stock = _cost_at(stock, versions, same_instant_applies=False)
+    stock = _priced(stock, versions, same_instant_applies=False)
     value = pc.multiply(stock["on_hand"], stock["unit_cost_cents"])
+    stock = stock.append_column("value_cents", value)
+    stock = stock.append_column("is_stockout", pc.equal(stock["on_hand"], 0))
     yield (
         "snapshot_attribution",
         "fct_inventory_snapshot",
         tuple(stock_key),
-        stock.select([*stock_key, "on_hand"]).append_column("value_cents", value),
+        stock.select([*stock_key, "product_key", "on_hand", "is_stockout", "value_cents"]),
     )
 
 
 def _product_versions(data: Path, deliveries: list[str]) -> pa.Table:
-    """Every version of every product, not only the current one."""
-    tables = []
-    for delivery_id in deliveries:
-        path = data / "validated" / delivery_id / "products.parquet"
-        if path.exists():
-            tables.append(
-                pq.read_table(path, columns=["product_id", "unit_cost_cents", "updated_at"])
-            )
+    """Every version of every product, with the key `dim_product` gives it."""
+    columns = ["product_id", "unit_cost_cents", "updated_at"]
+    tables = [
+        pq.read_table(path, columns=columns)
+        for delivery_id in deliveries
+        if (path := data / "validated" / delivery_id / "products.parquet").exists()
+    ]
     if not tables:
-        return latest(data, [], "products", ("unit_cost_cents",))
-    return pa.concat_tables(tables)
+        tables = [latest(data, [], "products", ("unit_cost_cents",)).select(columns)]
+    versions = pa.concat_tables(tables)
+    keys = [
+        hashlib.md5(f"{product}|{second}".encode(), usedforsecurity=False).hexdigest()
+        for product, second in zip(
+            versions["product_id"].to_pylist(),
+            _seconds(versions["updated_at"]).to_pylist(),
+            strict=True,
+        )
+    ]
+    return versions.append_column("product_key", pa.array(keys, pa.string()))
 
 
-def _warehouse_rows(conn: psycopg.Connection, query: str, schema: pa.Schema) -> pa.Table:
-    """Read a query as columns, without making a Python object of every value."""
-    buffer = io.BytesIO()
-    statement = f"COPY ({query}) TO STDOUT (FORMAT csv, HEADER)".encode()
+def _copy_in(conn: psycopg.Connection, rows: pa.Table) -> None:
+    """Put the recomputed rows in a temporary table, a batch at a time."""
+    columns = ", ".join(f"{f.name} {_SQL_TYPES[f.type]}" for f in rows.schema)
+    conn.execute("DROP TABLE IF EXISTS pg_temp.recomputed")
+    conn.execute(f"CREATE TEMP TABLE recomputed ({columns}) ON COMMIT DROP".encode())
+    names = ", ".join(rows.column_names)
+    statement = f"COPY recomputed ({names}) FROM STDIN (FORMAT csv)".encode()
+    options = pacsv.WriteOptions(include_header=False)
     with conn.cursor() as cursor, cursor.copy(statement) as copy:
-        for chunk in copy:
-            buffer.write(chunk)
-    options = pacsv.ConvertOptions(
-        column_types=schema, true_values=["t"], false_values=["f"], strings_can_be_null=True
-    )
-    return pacsv.read_csv(pa.BufferReader(buffer.getbuffer()), convert_options=options)
+        for batch in rows.to_batches(max_chunksize=_BATCH):
+            buffer = io.BytesIO()
+            pacsv.write_csv(batch, buffer, write_options=options)
+            copy.write(buffer.getvalue())
+    conn.execute("ANALYZE recomputed")
 
 
-def _as_text(table: pa.Table) -> pa.ChunkedArray:
-    """Each row as one string, so whole rows can be matched."""
-    columns = [table[name].cast(pa.string()) for name in table.column_names]
-    return pc.binary_join_element_wise(*columns, "|", null_handling="replace", null_replacement="~")
-
-
-def _compare(expected: pa.Table, actual: pa.Table, key: tuple[str, ...]) -> dict[str, Any]:
-    wanted, found = _as_text(expected), _as_text(actual)
-    missing = expected.filter(pc.invert(pc.is_in(wanted, value_set=found.combine_chunks())))
-    unexpected = actual.filter(pc.invert(pc.is_in(found, value_set=wanted.combine_chunks())))
-    repeated = actual.num_rows - len(pc.unique(found))
+def _compare(
+    conn: psycopg.Connection, table: str, key: tuple[str, ...], columns: list[str]
+) -> dict[str, Any]:
+    names = ", ".join(columns)
+    read = ", ".join(_READ_AS.get(name, name) + f" AS {name}" for name in columns)
+    wanted = f"SELECT {names} FROM recomputed"  # noqa: S608
+    found = f"SELECT {read} FROM {table}"  # noqa: S608
     examples: list[str] = []
-    for table in (missing, unexpected):
-        for row in table.select(list(key)).slice(0, _EXAMPLES).to_pylist():
-            name = "/".join(str(value) for value in row.values())
+    counts = []
+    for left, right in ((wanted, found), (found, wanted)):
+        query = (
+            f"SELECT count(*) OVER (), {', '.join(key)} FROM "  # noqa: S608
+            f"({left} EXCEPT ALL {right}) AS difference ORDER BY {', '.join(key)} "
+            f"LIMIT {_EXAMPLES}"
+        )
+        rows = conn.execute(query.encode()).fetchall()
+        counts.append(rows[0][0] if rows else 0)
+        for row in rows:
+            name = "/".join(str(value) for value in row[1:])
             if name not in examples:
                 examples.append(name)
     # A row that differs is both missing and unexpected; count it once.
-    wrong = max(missing.num_rows, unexpected.num_rows) + repeated
-    return {"source": 0, "warehouse": wrong, "examples": examples[:_EXAMPLES]}
+    return {"source": 0, "warehouse": max(counts), "examples": examples[:_EXAMPLES]}
 
 
 def attribution(
@@ -289,7 +379,6 @@ def attribution(
     """For each fact: how many rows differ from the files (0 expected), with some of their keys."""
     checks = {}
     for check, table, key, rows in _expected(data, deliveries):
-        columns = ", ".join(rows.column_names)
-        query = f"SELECT {columns} FROM {schema}.{table}"  # noqa: S608
-        checks[check] = _compare(rows, _warehouse_rows(conn, query, rows.schema), key)
+        _copy_in(conn, rows)
+        checks[check] = _compare(conn, f"{schema}.{table}", key, rows.column_names)
     return checks

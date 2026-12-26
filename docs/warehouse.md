@@ -65,6 +65,6 @@ compares them with the warehouse, including refunds and shipped units as attribu
 and orders. It also checks that the files still hold the number of rows recorded as accepted.
 
 Totals can agree while figures sit in the wrong place, so it also recomputes every fact row from the
-files (keys, warehouse, region, product, quantities, amounts and the cost in force) and counts the
-rows that differ, naming some of their keys. The marts are summaries rebuilt from those facts and are
-checked by total only.
+files, every column except the build watermark, including the product version in force, and counts
+the rows that differ, naming some of their keys. The dimensions and marts are not compared row by
+row: marts are summaries rebuilt from those facts and are checked by total only.
