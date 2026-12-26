@@ -71,6 +71,11 @@ where ({% for k in key %}v.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %
     from ({{ newly_loaded(entity) }}) as n)
 {% if not loop.last %}union{% endif %}
 {% endfor %}
+union
+-- A shipment is rewritten by its header's order, which need not be the order its items name.
+select h.order_id from {{ source('staging', 'shipments') }} as h
+where h.shipment_id in (
+    select n.shipment_id from ({{ newly_loaded('shipment_items') }}) as n)
 {% endmacro %}
 
 {# Orders whose stored region is no longer their warehouse's region. Comparing what was built with

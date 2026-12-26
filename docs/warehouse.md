@@ -47,7 +47,12 @@ A correction can also move things, so two more sets of orders are rewritten:
   warehouse that moves. A test on every build checks this.
 
 `dff transform --full-refresh` rebuilds everything. Use it after reprocessing a delivery in a way
-that removes rows: the incremental models do not delete a record that no longer exists in staging.
+that removes a row or a version: the incremental models do not delete a record that no longer exists
+in staging, or notice that its current version changed back.
+
+Moving a shipment to another order moves its items only if the corrected items keep the same
+`(shipment_id, line_number)`. With a different line number they are new items and the old ones stay,
+because there are no delete markers.
 
 ## Checks run on every build
 Uniqueness and not-null keys, relationships, accepted statuses, no lost or duplicated order lines,

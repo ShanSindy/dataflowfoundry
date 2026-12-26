@@ -259,3 +259,34 @@ def test_a_shipment_moved_to_another_order_leaves_the_old_order(built_scenario):
     ]
     assert reconcile(built_scenario / "data")["failed"] == []
     assert_incremental_equals_full_refresh()
+
+
+def test_an_item_change_reaches_a_shipment_whose_header_is_on_another_order(built_scenario):
+    inbox, data = built_scenario / "inbox", built_scenario / "data"
+    # SH1's header moves to O2 while its items still name O1. Then one of those items changes.
+    write_delivery(inbox, "2026-01-06", {"shipments": [
+        ["SH1", "O2", "W1", "northline", "2026-01-02T12:00:00Z", "2026-01-04",
+         "2026-01-03T15:00:00Z", "2026-01-06T09:00:00Z"]
+    ]})  # fmt: skip
+    load(inbox, data, "2026-01-06")
+    transform()
+    write_delivery(inbox, "2026-01-07", {"shipment_items": [
+        ["SH1", "O1", 1, 2, "2026-01-07T09:00:00Z"]
+    ]})  # fmt: skip
+    load(inbox, data, "2026-01-07")
+    transform()
+
+    assert rows("SELECT units FROM marts.fct_shipment WHERE shipment_id = 'SH1'") == [(3,)]
+    assert reconcile(data)["failed"] == []
+    assert_incremental_equals_full_refresh()
+
+
+def test_an_order_without_lines_is_not_reported_as_a_difference(built_scenario):
+    at = "2026-01-06T09:00:00Z"
+    write_delivery(built_scenario / "inbox", "2026-01-06", {"orders": [
+        ["O4", "CU1", "W1", at, "2026-01-08", "placed", "USD", at]
+    ]})  # fmt: skip
+    load(built_scenario / "inbox", built_scenario / "data", "2026-01-06")
+    transform()
+
+    assert reconcile(built_scenario / "data")["failed"] == []

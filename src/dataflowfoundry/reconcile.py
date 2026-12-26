@@ -55,6 +55,9 @@ def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
     cancelled = orders.filter(pc.equal(orders["status"], "cancelled"))["order_id"]
     items = current("order_items", "quantity", "unit_price_cents", "discount_amount_cents")
     sold = items.filter(pc.invert(pc.is_in(items["order_id"], value_set=cancelled)))
+    # An order with no accepted line has nothing to show in the warehouse.
+    with_lines = pc.is_in(orders["order_id"], value_set=items["order_id"].combine_chunks())
+    live = pc.not_equal(orders["status"], "cancelled")
     gross = pc.multiply(sold["unit_price_cents"].cast(pa.int64()), sold["quantity"])
     returns = current("returns", "refund_amount_cents", "quantity")
     shipments = current("shipments", "delivered_at", "promised_delivery_date")
@@ -64,7 +67,7 @@ def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
     returned = _total(returns["quantity"])
     shipped = _total(current("shipment_items", "quantity")["quantity"])
     return {
-        "orders": orders.num_rows - len(cancelled),
+        "orders": _total(pc.and_(with_lines, live)),
         "units_ordered": _total(sold["quantity"]),
         "net_sales_cents": _total(pc.subtract(gross, sold["discount_amount_cents"])),
         "refund_cents": refunded,
