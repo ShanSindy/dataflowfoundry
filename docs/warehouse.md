@@ -70,7 +70,7 @@ warehouse regions.
 4. Move the candidates into `marts` in one transaction.
 
 A failure at any step leaves `marts` as it was, and the failed candidates stay in `warehouse` for
-inspection until the next build. See [decision 0004](decisions/0004-audited-publication.md). The
+inspection until the next build, or until `init-warehouse` has something to create. See [decision 0004](decisions/0004-audited-publication.md). The
 `mart_data_*` views read operational tables directly, so failed loads and builds still show.
 
 `dff reconcile` additionally recomputes totals from the validated Parquet files in Python and

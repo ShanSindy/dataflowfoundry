@@ -242,3 +242,22 @@ def test_dbt_does_not_outlive_a_killed_pipeline_process(built_scenario):
         parent.kill()
         for pid in dbt_processes():
             os.kill(pid, signal.SIGKILL)
+
+
+def test_maintenance_on_a_table_is_waited_out_without_blocking_readers(built_scenario):
+    """Autovacuum takes this lock mode, and gives way only to a session that keeps waiting."""
+    add_an_order(built_scenario)
+    waiting = (
+        "SELECT count(*) FROM pg_locks WHERE NOT granted AND mode = 'ShareUpdateExclusiveLock'"
+        " AND relation = 'marts.fct_shipment'::regclass"
+    )
+    outcome = []
+    builder = threading.Thread(target=lambda: outcome.append(transform(built_scenario / "data")))
+    with connect(db_settings("transform")) as maintenance:
+        maintenance.execute("LOCK TABLE marts.fct_shipment IN SHARE UPDATE EXCLUSIVE MODE")
+        builder.start()
+        wait_for(lambda: rows(waiting)[0][0] > 0, 120)
+        assert rows("SELECT count(*) FROM marts.fct_shipment", role="bi") == [(2,)]
+    builder.join(timeout=120)
+
+    assert [r["published"] for r in outcome] == [True]

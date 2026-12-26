@@ -36,6 +36,9 @@ DBT_TIMEOUT = 1800
 # Publication never waits long while holding locks, so readers cannot queue behind it for long and
 # it gives way before PostgreSQL's deadlock check (1 s) can pick a reader as the victim.
 _LOCK_WAIT = "200ms"
+# Autovacuum is cancelled only for someone who has waited past that same check, so it is waited
+# out first, under a lock that readers do not notice.
+_VACUUM_WAIT = "5s"
 _PUBLISH_PATIENCE = 90.0
 _RETRY_PAUSE = 0.5
 
@@ -131,8 +134,15 @@ def _prepare_candidates(conn: psycopg.Connection, *, full_refresh: bool) -> None
 def _swap(conn: psycopg.Connection) -> None:
     """One attempt to replace every published relation with its candidate, all or nothing."""
     with conn.transaction():
-        conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_WAIT}'".encode())
+        conn.execute(f"SET LOCAL lock_timeout = '{_VACUUM_WAIT}'".encode())
         built, published = _relations(conn, CANDIDATE), _relations(conn, PUBLISHED)
+        for schema, relations in ((CANDIDATE, built), (PUBLISHED, published)):
+            for name in _published_models():
+                if relations.get(name) == "TABLE":
+                    conn.execute(
+                        f"LOCK TABLE {schema}.{name} IN SHARE UPDATE EXCLUSIVE MODE".encode()
+                    )
+        conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_WAIT}'".encode())
         for name in _published_models():
             if name not in built:
                 raise TransformError(f"no candidate was built for {name}")

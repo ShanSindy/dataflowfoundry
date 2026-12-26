@@ -25,9 +25,11 @@ move them into `marts` with `ALTER ... SET SCHEMA` in a single transaction.
   began before it sees the new tables as empty; Superset does not use that level.
 - No new privileges, schemas or migrations; an existing deployment adopts it on its next build.
 - Every incremental build first copies the published facts, and both copies exist while it runs.
-- Publication cannot replace a table that is being read. It waits at most 200 ms holding any lock,
-  then releases them all and tries again, for 90 seconds in total (then retryable). Continuous long
+- Publication cannot replace a table that is being read. It waits at most 200 ms for each lock that would
+  block readers, then releases them all and tries again, for 90 seconds in total (then retryable). Continuous long
   queries can therefore postpone it.
+- Autovacuum on a table being replaced is waited out first, for up to 5 seconds, under a lock that
+  does not block readers; that is long enough for PostgreSQL to cancel it.
 - dbt is killed with its parent, so it cannot change candidates after the lock is gone.
 - `init-warehouse` creates missing tables empty and never fills them.
 - One failing check holds back every dashboard, including those it does not concern.
