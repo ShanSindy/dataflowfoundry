@@ -13,6 +13,8 @@ ready, and no compliance claim of any kind.
 | Quality | Rules are code; changing a contract means a code change | Versioned contracts with migration rules |
 | Warehouse | Charts loaded during a publication can come from two builds | Version the published build and query one version |
 | Orchestration | No alerting; failures show in the UI only | A local notification on failure |
+| Orchestration | The build step is recorded after publication, on its own connection: a process killed in between leaves no step row, and a lost commit reply can record a published build as failed. Rerunning corrects it | Record publication inside the swap transaction |
+| Orchestration | Under Airflow the build shares the scheduler container's 2 GB limit; its headroom there is not measured | Measure it, or run the pipeline in its own container |
 | Testing | CI starts the database and Superset and runs the DAG once on a tiny dataset; it does not render dashboards, run the Airflow scheduler or test recovery | Browser checks of the dashboards in CI |
 | Dashboards | Delay rate for recent weeks is biased low | Report by cohort once deliveries mature |
 | Security | No TLS; secrets are plain files; fixable advisories remain in upstream images | See [security.md](security.md) |

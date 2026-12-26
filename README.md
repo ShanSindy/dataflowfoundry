@@ -42,7 +42,7 @@ Each metric has one written [definition](docs/metrics.md), including what it doe
 ## Measured, not claimed
 
 On the machine described in [performance.md](docs/performance.md): 1.08 million source rows ingested
-in 29 s, and a checked warehouse build (data tests and reconciliation before publication) in 7.5 s. The limits are written
+in 29 s, and a checked incremental warehouse build (data tests and row-by-row reconciliation before publication) in 11 s. The limits are written
 down too: see [known limitations](docs/limitations.md). This is a portfolio project, not a production
 system, and no person other than its author has reviewed it.
 

@@ -43,6 +43,7 @@ then succeeded. No action was needed.
 | `conflict` | The source changed a delivery already loaded; send the change as a new delivery |
 | `storage_error` | Free space, then run again |
 | A data test or reconciliation fails the build | Nothing is published; dashboards keep the last good build. Fix the data with a correction delivery. If it was a `--full-refresh`, repeat it as one |
+| An `*_attribution` or `line_*` check fails and the source files are right | Run `transform --full-refresh`. The published facts hold a row that no incremental build will revisit, typically after an upgrade or after reprocessing removed a record |
 
 A correction is a delivery **dated after** the one it corrects, carrying a later `updated_at`. A
 delivery cannot contain a version dated after itself, and an older version is stored but ignored.

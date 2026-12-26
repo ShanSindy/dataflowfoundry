@@ -23,7 +23,10 @@ move them into `marts` with `ALTER ... SET SCHEMA` in a single transaction.
 - A single query under PostgreSQL's default isolation sees the previous build or the new one. Two
   queries, such as two charts, can straddle a publication. A `REPEATABLE READ` transaction that
   began before it sees the new tables as empty; Superset does not use that level.
-- No new privileges, schemas or migrations; an existing deployment adopts it on its next build.
+- No new privileges, schemas or migrations.
+- **Upgrading:** the first build must be `transform --full-refresh`. Incremental builds start from the
+  published facts, so a row an earlier release left in the wrong place is carried forward, fails
+  reconciliation and holds back every later build until the facts are rebuilt.
 - Every incremental build first copies the published facts, and both copies exist while it runs.
 - Publication cannot replace a table that is being read. It waits at most 200 ms for each lock that would
   block readers, then releases them all and tries again, for 90 seconds in total (then retryable). Continuous long
