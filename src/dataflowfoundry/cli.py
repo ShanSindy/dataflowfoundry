@@ -96,7 +96,7 @@ def _recorded(step: str, action: Callable[[], dict[str, Any]]) -> dict[str, Any]
 
 
 def _transform(args: argparse.Namespace) -> object:
-    return _recorded("transform", lambda: transform(full_refresh=args.full_refresh))
+    return _recorded("transform", lambda: transform(args.data, full_refresh=args.full_refresh))
 
 
 def _init_warehouse(args: argparse.Namespace) -> object:
@@ -138,7 +138,8 @@ def _parser() -> argparse.ArgumentParser:
     init = commands.add_parser("init-warehouse", help="create warehouse tables that are missing")
     init.set_defaults(run=_init_warehouse)
 
-    build = commands.add_parser("transform", help="build the warehouse and run its data tests")
+    build = commands.add_parser("transform", help="build the warehouse, check it and publish it")
+    build.add_argument("--data", type=Path, required=True, help="validated files to reconcile with")
     build.add_argument("--full-refresh", action="store_true")
     build.set_defaults(run=_transform)
 

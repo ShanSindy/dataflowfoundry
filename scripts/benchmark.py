@@ -166,19 +166,23 @@ def run(profile: str, seed: int) -> dict:
         "--through",
         days[-2],
     )
-    stages["initial_transform"] = cli("first warehouse build", "transform", "--full-refresh")
+    stages["initial_transform"] = cli(
+        "first warehouse build", "transform", "--data", data, "--full-refresh"
+    )
     stages["incremental_ingest"] = cli(
         "ingest one more day", "ingest", "--inbox", inbox, "--data", data
     )
-    stages["incremental_transform"] = cli("incremental build", "transform")
+    stages["incremental_transform"] = cli("incremental build", "transform", "--data", data)
     stages["reconcile"] = cli("reconcile", "reconcile", "--data", data)
     before = storage()
     for number in range(1, 4):
         again = ("ingest", "--inbox", inbox, "--data", data)
         stages[f"repeat_{number}_ingest"] = cli(f"repeat {number}: ingest (no new data)", *again)
-        cli(f"repeat {number}: build", "transform")
+        cli(f"repeat {number}: build", "transform", "--data", data)
     after = storage()
-    stages["full_rebuild"] = cli("full rebuild of all data", "transform", "--full-refresh")
+    stages["full_rebuild"] = cli(
+        "full rebuild of all data", "transform", "--data", data, "--full-refresh"
+    )
     cli("reconcile after rebuild", "reconcile", "--data", data)
     counts = query(
         "select sum(source_rows), sum(accepted_rows), sum(rejected_rows), sum(late_rows)"

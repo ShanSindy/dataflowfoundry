@@ -21,7 +21,7 @@ If asked about scale: [performance.md](performance.md) states what was measured 
 
 ```sh
 docker compose run --rm pipeline ingest --inbox /data/inbox --data /data/lake --through 2026-05-23
-docker compose run --rm pipeline transform
+docker compose run --rm pipeline transform --data /data/lake
 docker compose run --rm pipeline reconcile --data /data/lake
 ```
 

@@ -9,7 +9,7 @@ ready, and no compliance claim of any kind.
 | Pipeline | One load lock; deliveries load one at a time | Lock per entity or partition |
 | Pipeline | No delete markers; removing records needs reprocessing and a full rebuild | Tombstone records in the contract |
 | Warehouse | An incremental build still costs most of a full one: tests and summary marts cover all history | Maintain marts incrementally and scope data tests to changed rows |
-| Warehouse | A failed data test leaves already-built marts replaced | Build into a shadow schema and swap |
+| Warehouse | While a build keeps failing, dashboards go on showing the last published figures; only the Data operations dashboard says so | Show the age of the published build on every dashboard |
 | Quality | Rules are code; changing a contract means a code change | Versioned contracts with migration rules |
 | Orchestration | No alerting; failures show in the UI only | A local notification on failure |
 | Testing | CI starts the database and Superset and runs the DAG once on a tiny dataset; it does not render dashboards, run the Airflow scheduler or test recovery | Browser checks of the dashboards in CI |

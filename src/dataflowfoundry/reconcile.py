@@ -102,7 +102,8 @@ _WAREHOUSE = {
 }
 
 
-def reconcile(data: Path) -> dict[str, Any]:
+def reconcile(data: Path, *, schema: str = "marts") -> dict[str, Any]:
+    """Compare the models in `schema` with the files. `schema` is never taken from input."""
     with connect(db_settings("transform")) as conn:
         deliveries = [
             row[0]
@@ -116,7 +117,7 @@ def reconcile(data: Path) -> dict[str, Any]:
         ).fetchone()
         warehouse = {"validated_rows": int(accepted[0]) if accepted else 0}
         for name, query in _WAREHOUSE.items():
-            row = conn.execute(query.encode()).fetchone()
+            row = conn.execute(query.replace("marts.", f"{schema}.").encode()).fetchone()
             warehouse[name] = int(row[0] or 0) if row else 0
     source = _from_files(data, deliveries)
     # A lost or altered file can hide behind later versions of the same records, so count rows too.

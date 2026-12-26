@@ -1,6 +1,8 @@
-{# Use the configured schema name as is: the schemas already exist and have owners. #}
+{# Use the configured schema name as is: the schemas already exist and have owners. A build for
+   publication puts the marts in a candidate schema instead (see transform.py). #}
 {% macro generate_schema_name(custom_schema_name, node) -%}
-    {{ custom_schema_name | trim if custom_schema_name else target.schema }}
+    {%- set name = custom_schema_name | trim if custom_schema_name else target.schema -%}
+    {{ env_var('DFF_MARTS_SCHEMA', 'marts') if name == 'marts' else name }}
 {%- endmacro %}
 
 {# Current version of each business key. #}

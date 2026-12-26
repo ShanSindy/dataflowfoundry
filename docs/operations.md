@@ -38,7 +38,7 @@ Long-running services restart with Docker unless you stop them.
 ```sh
 docker compose run --rm pipeline check-source --inbox /data/inbox
 docker compose run --rm pipeline ingest --inbox /data/inbox --data /data/lake
-docker compose run --rm pipeline transform
+docker compose run --rm pipeline transform --data /data/lake
 docker compose run --rm pipeline reconcile --data /data/lake
 ```
 

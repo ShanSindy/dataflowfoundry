@@ -39,7 +39,7 @@ def test_builds_and_reconciliations_leave_history(clean_db, tmp_path, capsys):
     inbox, data = tmp_path / "inbox", tmp_path / "data"
     assert main(["generate", "--out", str(inbox), "--profile", "fixture"]) == 0
     assert main(["ingest", "--inbox", str(inbox), "--data", str(data)]) == 0
-    assert main(["transform", "--full-refresh"]) == 0
+    assert main(["transform", "--data", str(data), "--full-refresh"]) == 0
     assert main(["reconcile", "--data", str(data)]) == 0
     (next((data / "validated").glob("*/orders.parquet"))).unlink()
     assert main(["reconcile", "--data", str(data)]) == 1

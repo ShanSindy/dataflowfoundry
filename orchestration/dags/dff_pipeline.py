@@ -68,7 +68,8 @@ def pipeline() -> None:
 
     @task
     def transform(params: dict) -> None:
-        run_step("transform", *(["--full-refresh"] if params["full_refresh"] else []))
+        full = ["--full-refresh"] if params["full_refresh"] else []
+        run_step("transform", "--data", LAKE, *full)
 
     @task
     def reconcile() -> None:

@@ -85,7 +85,7 @@ def smoke() -> None:
     pipeline("generate", "--profile", "fixture", "--seed", "9", "--defects", "--out", "/data/inbox")
     days = sorted(d for d in stack.tool("ls", "/data/inbox").decode().split() if d[:1].isdigit())
     pipeline(*LOAD, "--through", days[-3])
-    pipeline("transform")
+    pipeline("transform", "--data", "/data/lake")
 
     run_the_dag()
     facts = stack.facts()
@@ -101,7 +101,7 @@ def smoke() -> None:
 
     again = pipeline(*LOAD)
     expect(again["loaded"] == 0, "loading again loads nothing")
-    pipeline("transform")
+    pipeline("transform", "--data", "/data/lake")
     expect(stack.facts() == facts, "and changes no total")
     reconciled = pipeline("reconcile", "--data", "/data/lake")
     expect(not reconciled["failed"], "totals reconcile with the validated files")
