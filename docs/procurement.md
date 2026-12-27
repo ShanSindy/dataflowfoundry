@@ -45,11 +45,11 @@ line, so several deliveries do not multiply the ordered quantity.
 | Several deliveries | Received quantity is their sum. The line is partial if the first day's receipts were short of the commitment. |
 | Late | Judged against the first expected date. |
 | Early | On time. |
-| Expected date changed | Both dates are kept and the changes counted. On-time still uses the first. |
-| Cancelled in full or part | Committed quantity is ordered less cancelled. A cancellation dated after the first expected date does not remove what was owed on that date. |
+| Expected date changed | Both dates are kept and the changes counted. On-time still uses the first: the earlier of the first delivered and the earliest stamped. |
+| Cancelled in full or part | Committed quantity is ordered less cancelled. A cancellation or quantity change dated after the first expected date does not change what was owed on that date. A header cancelled by then owes nothing, whatever its lines say. |
 | Short (order closed) | `short_quantity`; finished, not outstanding. |
 | Over | `over_quantity`; fill rate counts no more than was committed. |
-| Receipt never confirmed | Not received. Counted as `unconfirmed`, and left out of the on-time rate if it left in time. |
+| Receipt never confirmed | Not received, and not short. Left out of the on-time rate if it left in time, and a closed line it may complete is left out of the fill rate. Listed once the first expected date has passed. |
 | Sent to another warehouse | Kept on the receiving warehouse, listed as an exception. |
 | Shipment header naming another order than its item | The item's order line is used; listed as an exception. |
 | Duplicate or older record arriving again | No change. |
@@ -63,9 +63,9 @@ Rates come from counts and sums in `mart_supplier_performance`, so they re-aggre
 
 | Measure | Definition | Grain |
 |---|---|---|
-| Due line | first expected date before the latest delivery's business date, and something still wanted on that date | order line |
+| Due line | first expected date before the latest purchasing delivery's date, and something wanted on that date | order line |
 | On-time rate | on-time / (on-time + late). On time: quantity wanted on the first expected date had arrived by it. Unconfirmed lines are in neither. | order line |
-| Fill rate | received, capped at committed, / committed, over lines that are complete or closed short | units |
+| Fill rate | received, capped at committed, / committed, over complete lines and lines closed short with nothing unconfirmed | units |
 | Partial rate | lines whose first receipts were short of the commitment / lines with a receipt | order line |
 | First-receipt lead time | first received date - order date | order line |
 | Full-receipt lead time | date the commitment was reached - order date, lines that reached it | order line |
@@ -73,6 +73,14 @@ Rates come from counts and sums in `mart_supplier_performance`, so they re-aggre
 | Outstanding | committed - received, open orders only | units |
 
 ## Limitations
+
+- A genuine keying correction to a quantity made after the first expected date does not change
+  whether the line is judged on time.
+- A source that sends a version stamped in the past can still change what was owed, though not the
+  first expected date to a later one.
+- An order with no accepted line, or a shipment with no accepted item, appears nowhere.
+- The dashboard date filter uses the first day of each expected month, so a range starting within a
+  month leaves that month out of the supplier rates.
 
 - "First expected date" is the earliest version the source delivered. A source that rewrites a
   record without a new `updated_at` cannot be detected.

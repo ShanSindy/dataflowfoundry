@@ -2,7 +2,7 @@
 -- events in the business, or disagreements in the source, that stay visible rather than being
 -- corrected. Rows that break the contract are quarantined at load and appear in data quality.
 with as_of as (
-    select max(business_date) as day from {{ source('ops', 'delivery') }} where state = 'loaded'
+    {{ purchasing_as_of() }}
 ),
 
 lines as (
@@ -30,7 +30,12 @@ found as (
     union all
     select 'receipt_unconfirmed', po_id, line_number, supplier_id, warehouse_id,
         dispatched_date, quantity
-    from {{ ref('fct_receipt_line') }} where received_date is null
+    from {{ ref('fct_receipt_line') }} cross join as_of
+    where received_date is null and original_expected_date < as_of.day
+    union all
+    select 'received_before_ordered', po_id, line_number, supplier_id, warehouse_id,
+        received_date, quantity
+    from {{ ref('fct_receipt_line') }} where received_date < ordered_date
     union all
     select 'received_at_another_warehouse', po_id, line_number, supplier_id, warehouse_id,
         received_date, quantity

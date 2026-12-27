@@ -99,3 +99,16 @@ where o.ordered_at >= p.updated_at
    or p.updated_at = (select min(v.updated_at) from {{ source('staging', 'products') }} as v
                       where v.product_id = p.product_id)
 {% endmacro %}
+
+{# The date purchasing data runs to: the latest delivery that carried a purchasing file. A later
+   retail-only delivery must not make open orders look overdue or the figures look current. #}
+{% macro purchasing_as_of() -%}
+select max(d.business_date) as day
+from {{ source('ops', 'delivery') }} as d
+where d.state = 'loaded' and exists (
+    select from {{ source('ops', 'delivery_file') }} as f
+    where f.delivery_id = d.delivery_id
+        and f.entity in ('purchase_orders', 'purchase_order_lines',
+                         'inbound_shipments', 'inbound_shipment_items')
+)
+{%- endmacro %}

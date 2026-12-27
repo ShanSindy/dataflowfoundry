@@ -1,7 +1,6 @@
 -- Grain: one row per inbound shipment item, current state. `received_date` is empty until the
 -- warehouse confirms receipt; until then nothing here counts as stock that arrived.
--- Nested loops are ruled out: soon after a first load the planner can take these tables for tiny,
--- and one such plan ran for 93 s instead of a few.
+-- Nested loops are ruled out, as for fct_purchase_order_line, whose size the planner cannot judge.
 {{ config(pre_hook='set local enable_nestloop = off') }}
 select
     i.inbound_id,

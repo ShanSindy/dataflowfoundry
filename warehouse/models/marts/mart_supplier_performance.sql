@@ -1,14 +1,17 @@
 -- Grain: month of the original expected date, supplier and warehouse. Counts and sums only, so any
 -- rate built from them can be re-aggregated. Definitions are in docs/metrics.md.
 with as_of as (
-    select max(business_date) as day from {{ source('ops', 'delivery') }} where state = 'loaded'
+    {{ purchasing_as_of() }}
 ),
 
 judged as (
     select
         f.*,
         least(f.received_quantity, f.committed_quantity) as filled_quantity,
-        f.line_state in ('complete', 'closed_short') as is_finished,
+        -- A line that may only be missing its paperwork says nothing yet about the supplier.
+        f.line_state = 'complete'
+            or (f.line_state = 'closed_short' and f.unconfirmed_quantity = 0) as is_finished,
+        a.day as data_through,
         -- Due once the original date has passed. A line with nothing wanted by then is not judged.
         f.original_expected_date < a.day and f.due_quantity > 0 as is_due,
         case
@@ -49,7 +52,8 @@ select
     coalesce(sum(j.first_received_date - j.ordered_date), 0) as first_lead_days,
     count(j.fulfilled_date) as lines_fulfilled,
     coalesce(sum(j.fulfilled_date - j.ordered_date), 0) as final_lead_days,
-    count(*) filter (where j.expected_revisions > 0) as lines_revised
+    count(*) filter (where j.expected_revisions > 0) as lines_revised,
+    max(j.data_through) as data_through
 from judged as j
 inner join {{ ref('dim_supplier') }} as s on s.supplier_id = j.supplier_id
 inner join {{ ref('dim_warehouse') }} as w on w.warehouse_id = j.warehouse_id

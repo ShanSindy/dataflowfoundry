@@ -1,6 +1,6 @@
 -- Grain: one row per purchase order line still awaiting goods.
 with as_of as (
-    select max(business_date) as day from {{ source('ops', 'delivery') }} where state = 'loaded'
+    {{ purchasing_as_of() }}
 )
 
 select

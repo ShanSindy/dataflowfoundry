@@ -21,7 +21,12 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
-from dataflowfoundry.purchase_attribution import LINE_KEY, purchasing
+from dataflowfoundry.purchase_attribution import (
+    LINE_KEY,
+    data_through,
+    performance,
+    purchasing,
+)
 from dataflowfoundry.versions import latest
 
 _EXAMPLES = 5
@@ -354,6 +359,10 @@ def _purchasing(
                 for name in receipts.column_names
             ]
         ).join(warehouses, keys="warehouse_id", join_type="inner")
+        mart_key = ("expected_month", "supplier_id", "warehouse_id")
+        measures = performance(lines, data_through(data, deliveries))
+        yield "performance_attribution", "mart_supplier_performance", mart_key, measures
+
         key = ("inbound_id", "line_number")
         yield "receipt_attribution", "fct_receipt_line", key, receipts.select(
             [*key, "po_id", "supplier_id", "warehouse_id", "ordered_warehouse_id", "region_id",

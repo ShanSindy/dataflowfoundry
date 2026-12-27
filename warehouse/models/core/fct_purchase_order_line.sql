@@ -1,37 +1,62 @@
 -- Grain: one row per purchase order line, current state. A commitment, not stock: quantities that
 -- arrived come only from inbound shipments with a confirmed receipt.
 -- Rebuilt in full each time, so a correction leaves nothing behind.
--- Nested loops are ruled out: soon after a first load the planner can take these tables for tiny,
--- and one such plan ran for 93 s instead of a few.
+-- Nested loops are ruled out: after the window and DISTINCT ON steps the planner expects a few dozen
+-- rows where there are thousands, and one such plan ran for 93 s instead of a few.
 {{ config(pre_hook='set local enable_nestloop = off') }}
 with versions as (
     select
-        po_id,
-        line_number,
-        cancelled_quantity,
-        expected_date,
-        (updated_at at time zone 'UTC')::date as changed_on,
-        updated_at,
-        lag(expected_date) over line as previous_expected_date,
-        first_value(expected_date) over line as original_expected_date
-    from {{ source('staging', 'purchase_order_lines') }}
-    window line as (partition by po_id, line_number order by updated_at)
+        v.po_id,
+        v.line_number,
+        v.ordered_quantity,
+        v.cancelled_quantity,
+        v.expected_date,
+        v.updated_at,
+        (v.updated_at at time zone 'UTC')::date as changed_on,
+        lag(v.expected_date) over stamped as previous_expected_date,
+        first_value(v.expected_date) over stamped as earliest_stamped_date,
+        first_value(v.expected_date) over (
+            partition by v.po_id, v.line_number order by d.business_date, v.updated_at
+        ) as first_delivered_date
+    from {{ source('staging', 'purchase_order_lines') }} as v
+    inner join {{ source('ops', 'delivery') }} as d on d.delivery_id = v.delivery_id
+    window stamped as (partition by v.po_id, v.line_number order by v.updated_at)
 ),
 
+-- The first promise is the earlier of the first one delivered and the earliest one stamped: a
+-- version backdated later cannot move it out, nor can an original that simply arrived late.
 promises as (
     select
         po_id,
         line_number,
-        original_expected_date,
-        count(*) filter (where expected_date <> previous_expected_date) as expected_revisions,
-        -- What had been cancelled by the original date. Cancelling later does not undo lateness.
-        coalesce(
-            (array_agg(cancelled_quantity order by updated_at desc)
-                filter (where changed_on <= original_expected_date))[1],
-            0
-        ) as cancelled_by_original_date
+        least(earliest_stamped_date, first_delivered_date) as original_expected_date,
+        count(*) filter (where expected_date <> previous_expected_date) as expected_revisions
     from versions
-    group by po_id, line_number, original_expected_date
+    group by po_id, line_number, earliest_stamped_date, first_delivered_date
+),
+
+-- What was wanted on that date: the line as it then stood, or its first version if it was not yet
+-- there. Changing either quantity afterwards does not change whether it was late.
+owed as (
+    select distinct on (v.po_id, v.line_number)
+        v.po_id,
+        v.line_number,
+        greatest(v.ordered_quantity - v.cancelled_quantity, 0) as quantity
+    from versions as v
+    inner join promises as p on p.po_id = v.po_id and p.line_number = v.line_number
+    order by
+        v.po_id,
+        v.line_number,
+        (v.changed_on <= p.original_expected_date) desc,
+        case when v.changed_on <= p.original_expected_date then v.updated_at end desc,
+        v.updated_at
+),
+
+cancellations as (
+    select po_id, (min(updated_at) at time zone 'UTC')::date as cancelled_on
+    from {{ source('staging', 'purchase_orders') }}
+    where status = 'cancelled'
+    group by po_id
 ),
 
 items as (
@@ -73,10 +98,15 @@ lines as (
         p.original_expected_date,
         l.expected_date as current_expected_date,
         p.expected_revisions,
-        greatest(l.ordered_quantity - p.cancelled_by_original_date, 0) as due_quantity
+        case
+            when o.status = 'cancelled' and c.cancelled_on <= p.original_expected_date then 0
+            else d.quantity
+        end as due_quantity
     from {{ ref('stg_purchase_order_lines') }} as l
     inner join {{ ref('stg_purchase_orders') }} as o on o.po_id = l.po_id
     inner join promises as p on p.po_id = l.po_id and p.line_number = l.line_number
+    inner join owed as d on d.po_id = l.po_id and d.line_number = l.line_number
+    left join cancellations as c on c.po_id = l.po_id
 ),
 
 received as (
@@ -150,8 +180,9 @@ select
     case when c.po_status = 'open'
         then greatest(c.committed_quantity - c.received_quantity, 0) else 0
     end as outstanding_quantity,
+    -- Goods sent but never confirmed are not known to be short.
     case when c.po_status = 'closed'
-        then greatest(c.committed_quantity - c.received_quantity, 0) else 0
+        then greatest(c.committed_quantity - c.received_quantity - c.unconfirmed_quantity, 0) else 0
     end as short_quantity,
     greatest(c.received_quantity - c.committed_quantity, 0) as over_quantity,
     c.first_received_date,
@@ -162,6 +193,8 @@ select
         when c.po_status = 'cancelled' or c.committed_quantity = 0 then 'cancelled'
         when c.received_quantity >= c.committed_quantity then 'complete'
         when c.po_status = 'open' then 'open'
+        when c.received_quantity + c.unconfirmed_quantity >= c.committed_quantity
+            then 'closed_unconfirmed'
         else 'closed_short'
     end as line_state
 from counted as c

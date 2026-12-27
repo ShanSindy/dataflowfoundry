@@ -183,6 +183,62 @@ def test_exceptions_stay_visible(purchasing):
     ]
 
 
+@pytest.mark.parametrize("ordered", [3, 15])
+def test_changing_the_ordered_quantity_afterwards_does_not_change_punctuality(purchasing, ordered):
+    po = "PO5" if ordered == 3 else "PO1"  # PO5 was late with 8 of 10; PO1 line 1 was on time
+    build(purchasing, "2026-01-11", {
+        "purchase_order_lines": [line(po, ordered=ordered, day=11)]
+    })  # fmt: skip
+    transform(purchasing / "data")
+
+    assert lines("due_quantity")[(po, 1)] == [10]
+    assert performance("lines_on_time", "lines_late") == (3, 5)
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def test_a_backdated_version_cannot_move_the_first_promise(purchasing):
+    stamped_before_the_original = [
+        "PO8", 1, "P1", 10, 0, "2026-01-20", "2026-01-01T01:00:00Z"
+    ]  # fmt: skip
+    build(purchasing, "2026-01-11", {"purchase_order_lines": [stamped_before_the_original]})
+    transform(purchasing / "data")
+
+    assert lines("original_expected_date")[("PO8", 1)] == [date(2026, 1, 5)]
+    assert performance("lines_on_time", "lines_late") == (3, 5)
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def test_an_unconfirmed_receipt_is_not_counted_as_short(purchasing):
+    build(purchasing, "2026-01-11", {"purchase_orders": [order("PO7", "closed", day=11)]})
+    transform(purchasing / "data")
+
+    assert lines("line_state", "short_quantity")[("PO7", 1)] == ["closed_unconfirmed", 0]
+    assert performance("lines_finished", "finished_committed", "short_quantity") == (6, 60, 2)
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def test_a_header_cancelled_in_time_is_not_judged(purchasing):
+    build(purchasing, "2026-01-11", {
+        "purchase_orders": [order("PO8", "cancelled", day=2)]  # the line still says nothing
+    })  # fmt: skip
+    transform(purchasing / "data")
+
+    assert lines("due_quantity", "line_state")[("PO8", 1)] == [0, "cancelled"]
+    assert performance("lines_on_time", "lines_late") == (3, 4)
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def test_a_retail_delivery_does_not_make_purchasing_look_current(purchasing):
+    build(purchasing, "2026-01-31", {"regions": [["R2", "South", at(31)]]})
+    transform(purchasing / "data")
+
+    assert rows("SELECT max(data_through) FROM marts.mart_supplier_performance") == [
+        (date(2026, 1, 10),)
+    ]
+    assert rows("SELECT max(days_overdue) FROM marts.mart_outstanding_purchase_orders") == [(5,)]
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
 def correct(tmp_path):
     """Move a delivery to another order, and correct a supplier, a warehouse and a quantity."""
     build(tmp_path, "2026-01-12", {
@@ -259,6 +315,15 @@ def test_an_older_version_arriving_late_counts_as_history_not_as_current(purchas
 
 
 TAMPERED = {
+    "every due line shown as on time": (
+        "performance_attribution",
+        "UPDATE marts.mart_supplier_performance SET lines_on_time = lines_on_time + lines_late,"
+        " lines_late = 0",
+    ),
+    "performance filed under another supplier": (
+        "performance_attribution",
+        "UPDATE marts.mart_supplier_performance SET supplier_id = 'S2'",
+    ),
     "receipts swapped between lines": (
         "purchase_line_attribution",
         "UPDATE marts.fct_purchase_order_line SET received_quantity ="

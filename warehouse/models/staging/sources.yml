@@ -24,6 +24,7 @@ sources:
     schema: ops
     tables:
       - { name: delivery }
+      - { name: delivery_file }
       - { name: run }
       - { name: rejection }
       - { name: step }

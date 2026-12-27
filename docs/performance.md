@@ -148,9 +148,10 @@ took 2.0 s, waiting for a lock. Dashboard queries (42 chart aggregates) have a m
 less and a slowest of 7.2 ms on extended.
 
 **A first build ran for 93 s in one model, fixed.** On the extended profile the first build took
-119 s: `fct_purchase_order_line` was planned with nested loops soon after the initial load, when the
-planner still took the new tables for small. Later builds were unaffected. The two purchasing facts
-now rule nested loops out, and the first build took 38 s.
+119 s, 93 s of it in `fct_purchase_order_line`. After its window and `DISTINCT ON` steps the planner
+expects a few dozen rows where there are thousands, and chooses nested loops; analysing the tables
+does not change that. On the standard profile the query took 6 to 8 s with them and 0.3 s without.
+The two purchasing facts now rule nested loops out, and the extended first build took 38 s.
 
 ## Limits
 
