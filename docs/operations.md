@@ -31,7 +31,16 @@ Superset (http://127.0.0.1:8188). Both use the user `admin`; passwords are in
 | Quality gates | `docker compose run --rm dev sh scripts/verify.sh` |
 | Back up or restore | [recovery.md](recovery.md) |
 
-Long-running services restart with Docker unless you stop them.
+Long-running services are restarted after a crash (up to five times) but do not resume when Docker
+itself starts, so starting Docker for another project does not start these. Set
+`DFF_RESTART=unless-stopped` to have them resume.
+
+Containers created by an earlier release keep the old `unless-stopped` policy until recreated. To
+change that without recreating them or touching data, find the project's folder with
+`docker compose ls`, check the container names with `docker ps -a`, then either `docker compose stop`
+there (stopped containers stay stopped) or `docker update --restart on-failure:5 <names>`. A later
+`docker compose up -d` from the same folder starts them again; volumes are kept unless `-v` is given
+to `down`.
 
 ### Pipeline steps without Airflow
 
