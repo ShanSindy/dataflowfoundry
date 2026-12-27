@@ -51,15 +51,29 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
 
 - **Upgrade:** run `migrate` (adds four staging tables, changes no existing one), rebuild the images,
   then `transform --data <lake> --full-refresh`. Version 1 history leaves the procurement models empty.
+  A purchase order raised before the sender moved to version 2 is unknown unless the sender delivers
+  it: lines and shipments that name it are quarantined as `unknown_reference`, and count towards the
+  delivery's rejection limit. Have the sender include every open order in its first version 2 delivery.
 - **A sender on the wrong version:** a delivery naming an unsupported version, or a version 1 delivery
   containing a version 2 file, is refused as `manifest_error` before anything is loaded.
-- **Rollback:** first move every version 2 delivery folder out of the inbox, and have the sender
-  return to version 1. Then run the earlier release. It ignores the extra staging tables and no longer publishes the
-  procurement models, so drop the purchasing tables left in `marts`. A version 2
-  folder left in the inbox stops the run there, even one already loaded, because the earlier release
-  reads each manifest first; later deliveries are then not loaded.
-- **Recovery:** restore a [backup](recovery.md) taken before the upgrade. The raw copies are kept
-  unchanged, but only this release or a later one can reprocess a version 2 copy.
+- **Rollback:**
+  1. Take a [backup](recovery.md), and have the sender return to version 1.
+  2. Move every version 2 delivery folder out of the inbox. One left there stops the run at that
+     folder, even if already loaded, because the earlier release reads each manifest first.
+  3. Rebuild the images from the earlier release and run it. It loads and publishes version 1
+     deliveries, ignoring the purchasing tables in `staging`.
+  4. Drop the purchasing tables left in `marts`, which otherwise stay readable with old figures:
+     `dim_supplier`, `fct_purchase_order_line`, `fct_receipt_line`, `mart_supplier_performance`,
+     `mart_outstanding_purchase_orders`, `mart_receiving_daily`, `mart_purchasing_exceptions`.
+  5. Delete the Supplier performance dashboard in Superset; the earlier release does not remove it.
+
+  Upgrading again works the same way as the first time, including the note about unknown orders:
+  orders raised while on version 1 are not in the database.
+- **Recovery:** restore a [backup](recovery.md) taken before the upgrade, using the earlier release.
+  To restore it with this release instead, `restore` stops at its final reconciliation because the
+  purchasing tables do not exist yet; then run `migrate` and `transform --data <lake> --full-refresh`
+  in that project. Raw copies of version 2 deliveries can only be reprocessed by this release or a
+  later one.
 
 ## Corrections and late data
 A delivered folder is never edited and reloaded. A correction is a new delivery
