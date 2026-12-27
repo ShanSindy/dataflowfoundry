@@ -77,9 +77,9 @@ Rates come from counts and sums in `mart_supplier_performance`, so they re-aggre
 - A genuine keying correction to a quantity made after the first expected date does not change
   whether the line is judged on time.
 - A source that sends a version stamped in the past can still change what was owed. It cannot move the
-  first expected date later through a delivery dated the same day or after the original, but a folder
-  dated earlier than the original can. A source that rewrites a record without a new `updated_at`
-  cannot be detected.
+  first expected date later through a delivery dated after the original, but a folder that sorts before
+  the original's can: an earlier date, or on the same date an earlier name (`-fix10` sorts before
+  `-fix2`). A source that rewrites a record without a new `updated_at` cannot be detected.
 - A delivery with no purchasing changes carries no purchasing file, so it does not advance the
   purchasing date: on a quiet day, lines falling due are not yet judged or overdue.
 - An order with no accepted line, or a shipment with no accepted item, appears nowhere.
