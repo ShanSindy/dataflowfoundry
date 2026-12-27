@@ -16,10 +16,15 @@ sources:
       - { name: returns }
       - { name: inventory_movements }
       - { name: inventory_snapshots }
+      - { name: purchase_orders }
+      - { name: purchase_order_lines }
+      - { name: inbound_shipments }
+      - { name: inbound_shipment_items }
   - name: ops
     schema: ops
     tables:
       - { name: delivery }
+      - { name: delivery_file }
       - { name: run }
       - { name: rejection }
       - { name: step }

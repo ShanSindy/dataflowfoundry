@@ -21,6 +21,12 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
+from dataflowfoundry.purchase_attribution import (
+    LINE_KEY,
+    data_through,
+    performance,
+    purchasing,
+)
 from dataflowfoundry.versions import latest
 
 _EXAMPLES = 5
@@ -305,6 +311,70 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
         tuple(stock_key),
         stock.select([*stock_key, "product_key", "on_hand", "is_stockout", "value_cents"]),
     )
+
+    del stock
+
+    yield from _purchasing(data, deliveries, warehouses, versions)
+
+
+def _purchasing(
+    data: Path, deliveries: list[str], warehouses: pa.Table, versions: pa.Table
+) -> Iterator[Expected]:
+    for lines, items in purchasing(data, deliveries, warehouses):
+        lines = lines.append_column("at", _seconds(lines["ordered_at"]))
+        lines = _priced(lines, versions, same_instant_applies=True)
+        lines = lines.rename_columns(
+            [
+                {"status": "po_status", "expected_date": "current_expected_date"}.get(name, name)
+                for name in lines.column_names
+            ]
+        )
+        yield "purchase_line_attribution", "fct_purchase_order_line", tuple(LINE_KEY), lines.select(
+            [*LINE_KEY, "supplier_id", "warehouse_id", "region_id", "product_id", "product_key",
+             "ordered_date", "po_status", "original_expected_date", "current_expected_date",
+             "expected_revisions", "ordered_quantity", "cancelled_quantity",
+             "committed_quantity", "due_quantity", "received_quantity",
+             "received_by_original_date", "unconfirmed_quantity", "unconfirmed_by_original_date",
+             "outstanding_quantity", "short_quantity", "over_quantity", "first_received_date",
+             "first_received_quantity", "last_received_date", "fulfilled_date", "line_state"]
+        )  # fmt: skip
+
+        parents = lines.select(
+            [*LINE_KEY, "supplier_id", "warehouse_id", "product_id", "ordered_date",
+             "original_expected_date"]
+        )  # fmt: skip
+        parents = parents.rename_columns(
+            [
+                "ordered_warehouse_id" if name == "warehouse_id" else name
+                for name in parents.column_names
+            ]
+        )
+        receipts = items.join(parents, keys=LINE_KEY, join_type="inner")
+        receipts = receipts.append_column(
+            "header_names_other_order", pc.not_equal(receipts["header_po_id"], receipts["po_id"])
+        )
+        receipts = receipts.rename_columns(
+            [
+                "warehouse_id" if name == "received_warehouse_id" else name
+                for name in receipts.column_names
+            ]
+        ).join(warehouses, keys="warehouse_id", join_type="inner")
+        mart_key = ("expected_month", "supplier_id", "warehouse_id")
+        measures = performance(lines, data_through(data, deliveries))
+        for entity, key_column, name in (
+            ("suppliers", "supplier_id", "supplier_name"),
+            ("warehouses", "warehouse_id", "warehouse_name"),
+        ):
+            names = latest(data, deliveries, entity, (name,)).select([key_column, name])
+            measures = measures.join(names, keys=key_column, join_type="inner")
+        yield "performance_attribution", "mart_supplier_performance", mart_key, measures
+
+        key = ("inbound_id", "line_number")
+        yield "receipt_attribution", "fct_receipt_line", key, receipts.select(
+            [*key, "po_id", "supplier_id", "warehouse_id", "ordered_warehouse_id", "region_id",
+             "product_id", "ordered_date", "original_expected_date", "dispatched_date",
+             "received_date", "quantity", "header_names_other_order"]
+        )  # fmt: skip
 
 
 def _product_versions(data: Path, deliveries: list[str]) -> pa.Table:

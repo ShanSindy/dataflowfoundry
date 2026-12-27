@@ -124,6 +124,10 @@ STOCKOUT = "SUM(products_out_of_stock)::numeric / NULLIF(SUM(products), 0)"
 RETURN_RATE = "SUM(returned_units)::numeric / NULLIF(SUM(shipped_units), 0)"
 REJECTED = "SUM(rejected_rows)::numeric / NULLIF(SUM(source_rows), 0)"
 FRESHNESS = "MAX(latest_business_date)"
+# Unconfirmed lines are in neither part: they are shown beside the rate instead.
+SUPPLIER_ON_TIME = "SUM(lines_on_time)::numeric / NULLIF(SUM(lines_on_time) + SUM(lines_late), 0)"
+FILL_RATE = "SUM(finished_filled)::numeric / NULLIF(SUM(finished_committed), 0)"
+FINAL_LEAD = "SUM(final_lead_days)::numeric / NULLIF(SUM(lines_fulfilled), 0)"
 AS_DATE = {"time_format": "%Y-%m-%d", "force_timestamp_formatting": True}
 
 DASHBOARDS = [
@@ -382,6 +386,115 @@ DASHBOARDS = [
         ],
     },
     {
+        "title": "Supplier performance",
+        "slug": "supplier-performance",
+        "charts": [
+            big(
+                "Supplier on-time rate",
+                "mart_supplier_performance",
+                "On-time rate",
+                SUPPLIER_ON_TIME,
+                RATE,
+                "due lines received in full by the first expected date",
+            ),
+            big(
+                "Fill rate",
+                "mart_supplier_performance",
+                "Fill rate",
+                FILL_RATE,
+                RATE,
+                "finished lines, over-delivery not counted",
+            ),
+            big(
+                "Units outstanding",
+                "mart_supplier_performance",
+                "Units",
+                "SUM(outstanding_quantity)",
+                COUNT,
+                "on open orders",
+                width=2,
+            ),
+            big(
+                "Due lines unconfirmed",
+                "mart_supplier_performance",
+                "Lines",
+                "SUM(lines_unconfirmed)",
+                COUNT,
+                "left out of the on-time rate",
+                width=2,
+            ),
+            big(
+                "Purchasing data current to",
+                "mart_supplier_performance",
+                "Latest purchasing delivery",
+                "MAX(data_through)",
+                "",
+                "last delivery with purchasing files",
+                width=2,
+                **AS_DATE,
+            ),
+            series(
+                "On-time rate by first expected month",
+                "mart_supplier_performance",
+                "expected_month",
+                "On-time rate",
+                SUPPLIER_ON_TIME,
+                RATE,
+                grain="P1M",
+            ),
+            series(
+                "Units received by week",
+                "mart_receiving_daily",
+                "received_date",
+                "Units",
+                "SUM(units_received)",
+                COUNT,
+                by="warehouse_name",
+                grain="P1W",
+            ),
+            table(
+                "Suppliers",
+                "mart_supplier_performance",
+                ["supplier_name"],
+                [
+                    ("On-time rate", SUPPLIER_ON_TIME, RATE),
+                    ("Fill rate", FILL_RATE, RATE),
+                    ("Days to full receipt", FINAL_LEAD, ONE_DECIMAL),
+                    ("Late lines", "SUM(lines_late)", COUNT),
+                    (
+                        "Partial rate",
+                        "SUM(lines_partial)::numeric / NULLIF(SUM(lines_received), 0)",
+                        RATE,
+                    ),
+                    ("Short units", "SUM(short_quantity)", COUNT),
+                    ("Over units", "SUM(over_quantity)", COUNT),
+                ],
+                order=("Order lines", "SUM(order_lines)"),
+                limit=100,
+            ),
+            table(
+                "Outstanding purchase order lines, most overdue first",
+                "mart_outstanding_purchase_orders",
+                ["po_id", "line_number", "supplier_name", "warehouse_name", "product_name"],
+                [
+                    ("Days overdue", "MAX(days_overdue)", COUNT),
+                    ("Units", "SUM(outstanding_quantity)", COUNT),
+                    ("Times re-dated", "MAX(expected_revisions)", COUNT),
+                ],
+                limit=100,
+            ),
+            bars(
+                "Purchasing exceptions",
+                "mart_purchasing_exceptions",
+                "exception",
+                "Cases",
+                "COUNT(*)",
+                COUNT,
+                width=12,
+            ),
+        ],
+    },
+    {
         "title": "Data operations",
         "slug": "data-operations",
         "charts": [
@@ -481,6 +594,10 @@ COLUMN_LABELS = {
     "delivery_id": "Delivery",
     "state": "State",
     "rule": "Rule",
+    "supplier_name": "Supplier",
+    "po_id": "Purchase order",
+    "line_number": "Line",
+    "exception": "Exception",
 }
 
 

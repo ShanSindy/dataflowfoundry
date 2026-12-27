@@ -42,3 +42,17 @@ models:
   - name: fct_inventory_movement
     columns:
       - { name: movement_id, data_tests: [unique, not_null] }
+  - name: dim_supplier
+    columns:
+      - { name: supplier_id, data_tests: [unique, not_null] }
+  - name: fct_purchase_order_line
+    columns:
+      - name: supplier_id
+        data_tests:
+          - relationships: { arguments: { to: ref('dim_supplier'), field: supplier_id } }
+      - name: warehouse_id
+        data_tests:
+          - relationships: { arguments: { to: ref('dim_warehouse'), field: warehouse_id } }
+      - name: po_status
+        data_tests:
+          - accepted_values: { arguments: { values: [open, closed, cancelled] } }

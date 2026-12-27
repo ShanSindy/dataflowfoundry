@@ -1,6 +1,6 @@
 # Dashboards
 
-Five Apache Superset dashboards over the `marts` schema. Superset connects as `dff_bi`, which can
+Six Apache Superset dashboards over the `marts` schema. Superset connects as `dff_bi`, which can
 only read, and the connection has DML disabled.
 
 ```sh
@@ -32,6 +32,7 @@ volumes and checks that every dashboard and chart is provisioned; it does not re
 | Product performance | Top products, units by category, return rates, weekly demand | Date |
 | Inventory and warehouses | Stockout rate, turnover, units on hand, warehouse comparison | Date |
 | Fulfillment and logistics | On-time rate, fulfillment time, delay rate by carrier and region | Date, region |
+| Supplier performance | On-time and fill rate, lead time, outstanding lines, receiving, exceptions | Date, supplier, warehouse |
 | Data operations | Freshness, accepted and rejected rows, rejection rules, load and build history | Date |
 
 Metric definitions are in [metrics.md](metrics.md). Money is shown in US dollars; the warehouse
@@ -42,8 +43,14 @@ stores integer cents.
 ![Inventory and warehouses](images/inventory.png)
 ![Fulfillment and logistics](images/fulfillment.png)
 ![Data operations](images/data-operations.png)
+![Supplier performance](images/supplier-performance.png)
 
 The screenshots use the `standard` profile with seed 42 and injected defects. All data is synthetic.
+
+On the supplier dashboard an empty rate means nothing was due or finished, not zero; lines without a
+confirmed receipt are counted beside the on-time rate; and the current-to tile shows how old the data
+is. The date filter applies to each chart's own date: first expected month, received date or event
+date.
 
 ## How the values were checked
 
@@ -53,6 +60,11 @@ the fact tables without the marts and matched what the browser displayed. With t
 to Central, net sales, net revenue, orders and average order value matched as well, and with the date
 filter set to May 2026 net sales, orders, on-time rate and stockout rate matched the marts. Dark mode
 was checked in the browser.
+
+The supplier dashboard was captured separately on 2026-12-26 from the `standard` profile with
+purchasing. Its on-time rate, fill rate, outstanding units and unconfirmed lines matched the same
+figures computed from `fct_purchase_order_line` without the marts, and filtering to one supplier
+matched that supplier's on-time rate.
 
 ## Reading the charts
 

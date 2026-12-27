@@ -25,6 +25,8 @@ All dates are UTC. Money is stored in cents, USD. A zero denominator gives no va
 | Load success rate | loaded / finished load attempts (finding nothing new is not an attempt) | run | mart_data_runs |
 | Rejection rate | rejected rows / source rows | delivery | mart_data_deliveries |
 
+Supplier and purchasing measures are defined in [procurement.md](procurement.md#measures).
+
 COGS is shipped units times the product cost in force when the order was placed.
 
 ## Limitations

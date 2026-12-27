@@ -18,7 +18,9 @@ identical bytes. Columns are described in [data-dictionary.md](data-dictionary.m
   each supplier has its own quoted lead time and reliability, later in the busy season.
 - Purchase deliveries can be early, late, split, short or over; orders can be cancelled, re-dated or
   redirected to another warehouse; a quantity can be keyed wrongly and corrected; a receipt can stay
-  unconfirmed. These are business exceptions, not defects.
+  unconfirmed. These are business exceptions, not defects. It does not produce a receipt at another
+  warehouse or a line re-dated twice, which hand-written tests cover, or a shipment header naming
+  another order, which no committed test covers.
 - About 3% of orders are cancelled before shipping.
 - One carrier is slower than the others, so some deliveries miss the promised date.
 - Returns follow delivery; a few products are returned much more often. Damaged goods are not restocked.

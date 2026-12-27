@@ -17,6 +17,10 @@ DATE_COLUMN = {
     "mart_inventory_daily": "snapshot_date",
     "mart_fulfillment_daily": "order_date",
     "mart_shipping_daily": "shipped_date",
+    "mart_supplier_performance": "expected_month",
+    "mart_outstanding_purchase_orders": "original_expected_date",
+    "mart_receiving_daily": "received_date",
+    "mart_purchasing_exceptions": "event_date",
     "mart_data_deliveries": "business_date",
     "mart_data_runs": "started_at",
     "mart_data_steps": "started_at",
@@ -83,14 +87,14 @@ def date_filter() -> dict:
     }
 
 
-def region_filter(dataset_id: int) -> dict:
+def name_filter(column: str, label: str, dataset_id: int) -> dict:
     return {
-        "id": "NATIVE_FILTER-region",
-        "name": "Region",
+        "id": f"NATIVE_FILTER-{column}",
+        "name": label,
         "filterType": "filter_select",
         "type": "NATIVE_FILTER",
         "cascadeParentIds": [],
-        "targets": [{"datasetId": dataset_id, "column": {"name": "region_name"}}],
+        "targets": [{"datasetId": dataset_id, "column": {"name": column}}],
         "defaultDataMask": {"filterState": {}},
         "controlValues": {"multiSelect": True, "enableEmptyFilter": False},
         "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
@@ -184,7 +188,11 @@ def main() -> None:
                     if spec["slug"] == "executive-overview"
                     else "mart_shipping_daily"
                 )
-                filters.append(region_filter(datasets[source].id))
+                filters.append(name_filter("region_name", "Region", datasets[source].id))
+            if spec["slug"] == "supplier-performance":
+                performance = datasets["mart_supplier_performance"].id
+                filters.append(name_filter("supplier_name", "Supplier", performance))
+                filters.append(name_filter("warehouse_name", "Warehouse", performance))
             dashboard.json_metadata = json.dumps(
                 {"native_filter_configuration": filters, "color_scheme": SCHEME}
             )

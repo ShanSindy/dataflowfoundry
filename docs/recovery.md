@@ -69,6 +69,20 @@ Performed on 2026-12-10 with the standard dataset (150 deliveries, 1,077,808 acc
 | Loading again on the restored copy | 150 already loaded, nothing changed |
 | Backup with one byte altered | refused before anything was restored |
 
+Performed again on 2026-12-27 across the contract version 2 upgrade, on the `standard` profile in
+throwaway projects:
+
+| What was done | Result |
+|---|---|
+| Version 1 history (50 days) on the release before purchasing, then `migrate` | Existing tables unchanged, row for row |
+| Version 2 loaded; backup; restore into an empty project (100 days) | Every `staging` and `marts` table identical |
+| Full rebuild of the restored copy, then more deliveries | Published; incremental equalled a full rebuild apart from `load_seq` |
+| [Rollback](data-quality.md#schema-evolution) to the earlier release, then 15 version 1 days | Published and reconciled |
+| Upgrade again | Published and reconciled |
+| Pre-upgrade backup restored with the earlier release | Identical to the state backed up |
+
+The Superset step of the rollback was read from the provisioning code, not run.
+
 Not included: secrets (the restore uses those on the machine), Airflow run history, and Superset
 state, which is recreated from code. Backups are not encrypted and not scheduled, and keeping them
 on the same disk as the data protects against mistakes, not against losing the disk.

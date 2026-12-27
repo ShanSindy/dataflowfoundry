@@ -42,6 +42,12 @@ def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
     refunded = _total(returns["refund_amount_cents"])
     returned = _total(returns["quantity"])
     shipped = _total(current("shipment_items", "quantity")["quantity"])
+    ordered = current("purchase_order_lines", "ordered_quantity")
+    inbound = current("inbound_shipments", "received_at")
+    confirmed = inbound.filter(pc.is_valid(inbound["received_at"]))["inbound_id"]
+    arrived = current("inbound_shipment_items", "quantity")
+    arrived = arrived.filter(pc.is_in(arrived["inbound_id"], value_set=confirmed.combine_chunks()))
+    received = _total(arrived["quantity"])
     return {
         "orders": _total(pc.and_(with_lines, live)),
         "units_ordered": _total(sold["quantity"]),
@@ -58,6 +64,9 @@ def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
         "line_returned_units": returned,
         "line_shipped_units": shipped,
         "order_shipped_units": shipped,
+        "po_units_ordered": _total(ordered["ordered_quantity"]),
+        "po_units_received": received,
+        "receiving_mart_units": received,
     }
 
 
@@ -75,6 +84,9 @@ _WAREHOUSE = {
     "line_returned_units": "SELECT sum(returned_quantity) FROM marts.fct_order_line",
     "line_shipped_units": "SELECT sum(shipped_quantity) FROM marts.fct_order_line",
     "order_shipped_units": "SELECT sum(shipped_units) FROM marts.fct_order_fulfillment",
+    "po_units_ordered": "SELECT sum(ordered_quantity) FROM marts.fct_purchase_order_line",
+    "po_units_received": "SELECT sum(received_quantity) FROM marts.fct_purchase_order_line",
+    "receiving_mart_units": "SELECT sum(units_received) FROM marts.mart_receiving_daily",
 }
 
 

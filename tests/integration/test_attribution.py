@@ -176,7 +176,7 @@ def test_every_column_of_every_fact_is_compared(built_scenario, monkeypatch):
     monkeypatch.setattr(attribution, "_compare", recorded)
     reconcile(built_scenario / "data")
 
-    for table in FACTS:
+    for table in (*FACTS, "fct_purchase_order_line", "fct_receipt_line"):
         built = rows(
             "SELECT column_name FROM information_schema.columns"
             f" WHERE table_schema = 'marts' AND table_name = '{table}'"
