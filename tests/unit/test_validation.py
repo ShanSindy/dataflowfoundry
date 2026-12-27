@@ -65,6 +65,8 @@ def test_an_empty_nullable_value_is_null():
         ("purchase_order_lines", PO_LINE, {"ordered_quantity": "0"}, "below_minimum"),
         ("inbound_shipments", INBOUND, {"received_at": "2026-01-03T06:00:00Z"},
          "received_before_dispatched"),
+        ("inbound_shipments", INBOUND, {"received_at": "2026-01-05T06:00:00Z"},
+         "received_after_update"),
         ("inventory_movements", MOVEMENT, {"quantity": -5}, "wrong_sign"),
         ("inventory_movements", MOVEMENT, {"movement_type": "shipment"}, "wrong_sign"),
         ("inventory_movements", MOVEMENT, {"quantity": True}, "bad_integer"),

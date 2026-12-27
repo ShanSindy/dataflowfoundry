@@ -29,6 +29,7 @@ Each rejection records delivery, file, line, rule and the record.
 | delivered_before_shipped | Delivery time earlier than shipment time |
 | cancelled_exceeds_ordered | A purchase order line cancels more than it ordered |
 | received_before_dispatched | Inbound receipt time earlier than dispatch time |
+| received_after_update | Inbound receipt time later than the record's own `updated_at` |
 | wrong_sign | Stock movement sign does not match its type |
 | unknown_reference | Referenced record is not in this or an earlier delivery |
 | duplicate_row | Same key, `updated_at` and values as a record already accepted |
@@ -52,11 +53,13 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
   then `transform --data <lake> --full-refresh`. Version 1 history leaves the procurement models empty.
 - **A sender on the wrong version:** a delivery naming an unsupported version, or a version 1 delivery
   containing a version 2 file, is refused as `manifest_error` before anything is loaded.
-- **Rollback:** run the earlier release. It ignores the extra staging tables, and its warehouse build
-  no longer publishes the procurement models; the tables left in `marts` then go stale and should be
-  dropped. It refuses version 2 deliveries, so ask the sender to stay on version 1 meanwhile.
-- **Recovery:** restore a [backup](recovery.md) taken before the upgrade, or reprocess from the raw
-  copies, which are kept unchanged.
+- **Rollback:** first move every version 2 delivery folder out of the inbox, and have the sender
+  return to version 1. Then run the earlier release. It ignores the extra staging tables and no longer publishes the
+  procurement models, so drop the purchasing tables left in `marts`. A version 2
+  folder left in the inbox stops the run there, even one already loaded, because the earlier release
+  reads each manifest first; later deliveries are then not loaded.
+- **Recovery:** restore a [backup](recovery.md) taken before the upgrade. The raw copies are kept
+  unchanged, but only this release or a later one can reprocess a version 2 copy.
 
 ## Corrections and late data
 A delivered folder is never edited and reloaded. A correction is a new delivery
