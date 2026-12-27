@@ -11,10 +11,11 @@ MIGRATIONS = Path(__file__).resolve().parents[2] / "migrations"
 _TYPES = {"int": "integer", "money": "bigint", "date": "date", "timestamp": "timestamptz"}
 
 
-def staging_ddl() -> str:
-    """Staging tables derived from the source contracts (committed as a migration)."""
+def staging_ddl(since: int = 1) -> str:
+    """Staging tables for the entities new in one contract version (committed as a migration)."""
     out = ["-- Generated from contracts.py (staging_ddl). One row per delivered record version.\n"]
-    for entity in ENTITIES:
+    added = [entity for entity in ENTITIES if entity.since == since]
+    for entity in added:
         lines = []
         for field in entity.fields:
             null = "" if field.nullable else " NOT NULL"
@@ -28,9 +29,12 @@ def staging_ddl() -> str:
             ");\n"
             f"CREATE INDEX ON staging.{entity.name} (delivery_id);\n"
         )
+    tables = "ALL TABLES IN SCHEMA staging"
+    if since > 1:
+        tables = ", ".join(f"staging.{entity.name}" for entity in added)
     out.append(
-        "GRANT SELECT, INSERT, DELETE ON ALL TABLES IN SCHEMA staging TO dff_ingest;\n"
-        "GRANT SELECT ON ALL TABLES IN SCHEMA staging TO dff_transform;\n"
+        f"GRANT SELECT, INSERT, DELETE ON {tables} TO dff_ingest;\n"
+        f"GRANT SELECT ON {tables} TO dff_transform;\n"
     )
     return "\n".join(out)
 

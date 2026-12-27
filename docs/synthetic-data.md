@@ -14,7 +14,11 @@ identical bytes. Columns are described in [data-dictionary.md](data-dictionary.m
 
 ## Behaviour simulated
 - Demand varies by region, weekday and season; product popularity is long-tailed.
-- Stock is finite. Orders can ship in parts or wait; replenishment arrives after 2 to 6 days.
+- Stock is finite. Orders can ship in parts or wait. Stock is replenished by purchase orders:
+  each supplier has its own quoted lead time and reliability, later in the busy season.
+- Purchase deliveries can be early, late, split, short or over; orders can be cancelled, re-dated or
+  redirected to another warehouse; a quantity can be keyed wrongly and corrected; a receipt can stay
+  unconfirmed. These are business exceptions, not defects.
 - About 3% of orders are cancelled before shipping.
 - One carrier is slower than the others, so some deliveries miss the promised date.
 - Returns follow delivery; a few products are returned much more often. Damaged goods are not restocked.
@@ -28,5 +32,6 @@ A correct pipeline therefore produces the same analytical totals with or without
 
 ## Assumptions and limits
 All values are invented; no relationship to any real business. USD only. No payments, taxes, shipping
-charges or exchange rates. Replenishment has no purchase orders. Distributions are plausible, not
+charges or exchange rates. No supplier invoices. `--contract 1` generates the earlier sources, with
+simple replenishment after 2 to 6 days and no purchase orders. Distributions are plausible, not
 calibrated against real data, so patterns found in dashboards are properties of the simulation.

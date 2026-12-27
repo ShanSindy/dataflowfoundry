@@ -16,6 +16,12 @@ SHIPMENT = {"shipment_id": "SH1", "order_id": "O1", "warehouse_id": "W1", "carri
 MOVEMENT = {"movement_id": "M1", "warehouse_id": "W1", "product_id": "P1",
             "movement_type": "receipt", "quantity": 5, "occurred_at": "2026-01-05T06:00:00Z",
             "updated_at": "2026-01-05T06:00:00Z"}  # fmt: skip
+PO_LINE = {"po_id": "PO1", "line_number": "1", "product_id": "P1", "ordered_quantity": "5",
+           "cancelled_quantity": "0", "expected_date": "2026-01-09",
+           "updated_at": "2026-01-05T08:00:00Z"}  # fmt: skip
+INBOUND = {"inbound_id": "IN1", "po_id": "PO1", "warehouse_id": "W1",
+           "dispatched_at": "2026-01-04T05:00:00Z", "received_at": "",
+           "updated_at": "2026-01-04T05:00:00Z"}  # fmt: skip
 
 
 def check(entity, row):
@@ -54,6 +60,13 @@ def test_an_empty_nullable_value_is_null():
         ("shipments", SHIPMENT, {"delivered_at": "2000-01-01T00:00:00Z"},
          "delivered_before_shipped"),
         ("shipments", SHIPMENT, {"promised_delivery_date": "2026-02-30"}, "bad_date"),
+        ("purchase_order_lines", PO_LINE, {"cancelled_quantity": "6"},
+         "cancelled_exceeds_ordered"),
+        ("purchase_order_lines", PO_LINE, {"ordered_quantity": "0"}, "below_minimum"),
+        ("inbound_shipments", INBOUND, {"received_at": "2026-01-03T06:00:00Z"},
+         "received_before_dispatched"),
+        ("inbound_shipments", INBOUND, {"received_at": "2026-01-05T06:00:00Z"},
+         "received_after_update"),
         ("inventory_movements", MOVEMENT, {"quantity": -5}, "wrong_sign"),
         ("inventory_movements", MOVEMENT, {"movement_type": "shipment"}, "wrong_sign"),
         ("inventory_movements", MOVEMENT, {"quantity": True}, "bad_integer"),

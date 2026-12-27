@@ -27,6 +27,9 @@ Each rejection records delivery, file, line, rule and the record.
 | from_the_future | `updated_at` or `snapshot_date` is after the delivery date |
 | discount_exceeds_line | Discount larger than price times quantity |
 | delivered_before_shipped | Delivery time earlier than shipment time |
+| cancelled_exceeds_ordered | A purchase order line cancels more than it ordered |
+| received_before_dispatched | Inbound receipt time earlier than dispatch time |
+| received_after_update | Inbound receipt time later than the record's own `updated_at` |
 | wrong_sign | Stock movement sign does not match its type |
 | unknown_reference | Referenced record is not in this or an earlier delivery |
 | duplicate_row | Same key, `updated_at` and values as a record already accepted |
@@ -40,6 +43,22 @@ Late rows: accepted records whose `updated_at` is before the delivery date, coun
 The contract has a version number and the manifest must match it. A new or removed CSV column, or an
 unknown JSON field, is refused rather than ignored. Accepting a changed source means changing
 `contracts.py`, adding a migration and raising the version.
+
+| Version | Adds | Older deliveries |
+|---|---|---|
+| 1 | Retail sources | - |
+| 2 | Four procurement files (purchase orders, their lines, inbound shipments, their items) | Version 1 still loads unchanged |
+
+- **Upgrade:** run `migrate` (adds four staging tables, changes no existing one), rebuild the images,
+  then `transform --data <lake> --full-refresh`. Nothing in the warehouse reads the new tables yet.
+- **A sender on the wrong version:** a delivery naming an unsupported version, or a version 1 delivery
+  containing a version 2 file, is refused as `manifest_error` before anything is loaded.
+- **Rollback:** first move every version 2 delivery folder out of the inbox, and have the sender
+  return to version 1. Then run the earlier release. It ignores the extra staging tables. A version 2
+  folder left in the inbox stops the run there, even one already loaded, because the earlier release
+  reads each manifest first; later deliveries are then not loaded.
+- **Recovery:** restore a [backup](recovery.md) taken before the upgrade. The raw copies are kept
+  unchanged, but only this release or a later one can reprocess a version 2 copy.
 
 ## Corrections and late data
 A delivered folder is never edited and reloaded. A correction is a new delivery

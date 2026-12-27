@@ -6,7 +6,9 @@ description of the source schema. Column order is part of the contract for CSV h
 
 from dataclasses import dataclass
 
-CONTRACT_VERSION = 1
+CONTRACT_VERSION = 2
+# A delivery states its version. Version 1 has no procurement files and still loads unchanged.
+SUPPORTED_VERSIONS = (1, 2)
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ class Entity:
     key: tuple[str, ...]
     fields: tuple[Field, ...]
     format: str = "csv"  # csv | jsonl
+    since: int = 1  # first contract version that has this file
 
     @property
     def filename(self) -> str:
@@ -48,6 +51,7 @@ MOVEMENT_TYPES = ("receipt", "shipment", "return", "adjustment")
 RETURN_REASONS = ("damaged", "wrong_item", "not_as_described", "no_longer_wanted")
 CARRIERS = ("northline", "bluefreight", "parcelworks")
 SEGMENTS = ("consumer", "small_business", "corporate")
+PURCHASE_ORDER_STATUSES = ("open", "closed", "cancelled")
 
 # Order matters: an entity may only reference entities listed before it.
 ENTITIES: tuple[Entity, ...] = (
@@ -190,6 +194,74 @@ ENTITIES: tuple[Entity, ...] = (
             Field("on_hand", "int", minimum=0),
             UPDATED_AT,
         ),
+    ),
+    # Procurement, from version 2. A purchase order line is a commitment; only an inbound shipment
+    # with `received_at` is stock that physically arrived.
+    Entity(
+        "purchase_orders",
+        ("po_id",),
+        (
+            _id("po_id"),
+            _id("supplier_id", "suppliers"),
+            _id("warehouse_id", "warehouses", "Where the goods are to be sent"),
+            Field("ordered_at", "timestamp"),
+            Field(
+                "status",
+                "enum",
+                choices=PURCHASE_ORDER_STATUSES,
+                description="closed: nothing more is expected, whatever has arrived",
+            ),
+            UPDATED_AT,
+        ),
+        since=2,
+    ),
+    Entity(
+        "purchase_order_lines",
+        ("po_id", "line_number"),
+        (
+            _id("po_id", "purchase_orders"),
+            Field("line_number", "int", minimum=1),
+            _id("product_id", "products"),
+            Field("ordered_quantity", "int", minimum=1),
+            Field("cancelled_quantity", "int", minimum=0, description="Part no longer wanted"),
+            Field(
+                "expected_date",
+                "date",
+                description="Current promise. The earliest version delivered holds the original",
+            ),
+            UPDATED_AT,
+        ),
+        since=2,
+    ),
+    Entity(
+        "inbound_shipments",
+        ("inbound_id",),
+        (
+            _id("inbound_id"),
+            _id("po_id", "purchase_orders"),
+            _id("warehouse_id", "warehouses", "Where it was sent"),
+            Field("dispatched_at", "timestamp"),
+            Field(
+                "received_at",
+                "timestamp",
+                nullable=True,
+                description="Empty until the warehouse confirms receipt",
+            ),
+            UPDATED_AT,
+        ),
+        since=2,
+    ),
+    Entity(
+        "inbound_shipment_items",
+        ("inbound_id", "line_number"),
+        (
+            _id("inbound_id", "inbound_shipments"),
+            _id("po_id", "purchase_orders"),
+            Field("line_number", "int", minimum=1, description="Line of the purchase order"),
+            Field("quantity", "int", minimum=1, description="May exceed what was ordered"),
+            UPDATED_AT,
+        ),
+        since=2,
     ),
 )
 

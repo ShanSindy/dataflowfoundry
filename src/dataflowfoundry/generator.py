@@ -2,6 +2,9 @@
 
 The same profile and seed always give the same bytes. Nothing reads the clock. Each business date
 becomes one delivery folder holding the rows that the source systems would have sent that day.
+
+Contract version 1 restocks with plain receipts. Version 2 buys through purchase orders (see
+procurement.py); version 1 output is unchanged by it.
 """
 
 import csv
@@ -17,10 +20,17 @@ from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
-from dataflowfoundry.contracts import BY_NAME, CARRIERS, CONTRACT_VERSION, ENTITIES, SEGMENTS
+from dataflowfoundry.contracts import (
+    BY_NAME,
+    CARRIERS,
+    CONTRACT_VERSION,
+    ENTITIES,
+    SEGMENTS,
+    SUPPORTED_VERSIONS,
+)
 from dataflowfoundry.money import format_cents
+from dataflowfoundry.procurement import Purchasing
 
-GENERATOR_VERSION = 1
 START = date(2026, 1, 1)
 
 Row = dict[str, Any]
@@ -63,7 +73,8 @@ def _ts(day: date, seconds: int) -> str:
 
 
 class _Simulation:
-    def __init__(self, profile: Profile, seed: int) -> None:
+    def __init__(self, profile: Profile, seed: int, contract: int) -> None:
+        self.purchasing = Purchasing(self, seed) if contract >= 2 else None
         self.p = profile
         self.rng = random.Random(seed)
         self.day = START
@@ -365,6 +376,8 @@ class _Simulation:
             self.build_master_data()
         else:
             self.change_master_data()
+        if self.purchasing:
+            self.purchasing.advance()
         self.receive_stock()
         self.cancel_orders()
         self.ship_orders()
@@ -372,7 +385,10 @@ class _Simulation:
         self.deliver_shipments()
         self.accept_returns()
         self.shrink_stock()
-        self.reorder_stock()
+        if self.purchasing:
+            self.purchasing.reorder()
+        else:
+            self.reorder_stock()
         self.snapshot_stock()
 
 
@@ -407,10 +423,19 @@ def _add_defects(rng: random.Random, day: str, rows: dict[str, list[Row]]) -> li
     inject("order_items", "duplicate_row")
     inject("shipments", "delivered_before_shipped", shipment_id="SHX{day}-{n}",
            delivered_at="2000-01-01T00:00:00Z")  # fmt: skip
+    # Procurement comes last: with no such rows nothing is drawn, so version 1 is unchanged. Only
+    # its own rules, so that a small day stays under the load's rejection limit.
+    inject("purchase_order_lines", "cancelled_exceeds_ordered", line_number=901,
+           cancelled_quantity=1_000_000)  # fmt: skip
+    inject("inbound_shipments", "received_before_dispatched", inbound_id="INX{day}-{n}",
+           received_at="2000-01-01T00:00:00Z")  # fmt: skip
+    inject("inbound_shipment_items", "unknown_reference", line_number=903)
     return truth
 
 
-def _write_delivery(folder: Path, profile: Profile, seed: int, rows: dict[str, list[Row]]) -> int:
+def _write_delivery(
+    folder: Path, profile: Profile, seed: int, contract: int, rows: dict[str, list[Row]]
+) -> int:
     building = folder.with_name(f".building-{folder.name}")
     building.mkdir()
     files, total = [], 0
@@ -432,19 +457,28 @@ def _write_delivery(folder: Path, profile: Profile, seed: int, rows: dict[str, l
         files.append({"name": entity.filename, "rows": len(items), "bytes": len(data),
                       "sha256": hashlib.sha256(data).hexdigest()})  # fmt: skip
         total += len(items)
-    manifest = {"delivery_id": folder.name, "contract_version": CONTRACT_VERSION,
-                "generator_version": GENERATOR_VERSION, "profile": profile.name, "seed": seed,
+    manifest = {"delivery_id": folder.name, "contract_version": contract,
+                "generator_version": contract, "profile": profile.name, "seed": seed,
                 "files": files}  # fmt: skip
     (building / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", newline="\n")
     building.rename(folder)  # a delivery appears complete or not at all
     return total
 
 
-def generate(root: Path, profile: Profile, seed: int, *, defects: bool = False) -> dict[str, int]:
+def generate(
+    root: Path,
+    profile: Profile,
+    seed: int,
+    *,
+    defects: bool = False,
+    contract: int = CONTRACT_VERSION,
+) -> dict[str, int]:
+    if contract not in SUPPORTED_VERSIONS:
+        raise ValueError(f"unknown contract version {contract}")
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise FileExistsError(f"{root} is not empty; choose a new folder")
-    simulation = _Simulation(profile, seed)
+    simulation = _Simulation(profile, seed, contract)
     defect_rng = random.Random(seed + 1)
     truth: list[Row] = []
     total = 0
@@ -455,7 +489,7 @@ def generate(root: Path, profile: Profile, seed: int, *, defects: bool = False) 
         name = simulation.day.isoformat()
         if defects:
             truth += _add_defects(defect_rng, name, rows)
-        total += _write_delivery(root / name, profile, seed, rows)
+        total += _write_delivery(root / name, profile, seed, contract, rows)
     for leftover in root.glob(".building-*"):
         shutil.rmtree(leftover)
     if defects:

@@ -1,11 +1,15 @@
 # Source data dictionary
 
-Generated from `src/dataflowfoundry/contracts.py` (contract version 1) with
+Generated from `src/dataflowfoundry/contracts.py` (contract version 2) with
 `python -m dataflowfoundry data-dictionary`. Do not edit by hand.
 
 Each delivery folder is named for a business date and holds the files below plus `manifest.json`
 (row count, size and SHA-256 per file). A file is absent when it has no rows that day. Rows are
 versions: a changed record is delivered again with a later `updated_at`.
+
+The manifest names the contract version it follows. Versions accepted:
+1, 2. A file marked "from version 2" may not appear in an older
+delivery.
 
 ## regions.csv
 
@@ -172,4 +176,56 @@ Business key: snapshot_date, warehouse_id, product_id
 | warehouse_id | id | references warehouses |
 | product_id | id | references products |
 | on_hand | int | minimum 0 |
+| updated_at | timestamp | When the source last changed the row |
+
+## purchase_orders.csv
+
+Business key: po_id, from version 2
+
+| Column | Type | Rules |
+|---|---|---|
+| po_id | id |  |
+| supplier_id | id | references suppliers |
+| warehouse_id | id | references warehouses; Where the goods are to be sent |
+| ordered_at | timestamp |  |
+| status | enum | one of open, closed, cancelled; closed: nothing more is expected, whatever has arrived |
+| updated_at | timestamp | When the source last changed the row |
+
+## purchase_order_lines.csv
+
+Business key: po_id, line_number, from version 2
+
+| Column | Type | Rules |
+|---|---|---|
+| po_id | id | references purchase_orders |
+| line_number | int | minimum 1 |
+| product_id | id | references products |
+| ordered_quantity | int | minimum 1 |
+| cancelled_quantity | int | minimum 0; Part no longer wanted |
+| expected_date | date | Current promise. The earliest version delivered holds the original |
+| updated_at | timestamp | When the source last changed the row |
+
+## inbound_shipments.csv
+
+Business key: inbound_id, from version 2
+
+| Column | Type | Rules |
+|---|---|---|
+| inbound_id | id |  |
+| po_id | id | references purchase_orders |
+| warehouse_id | id | references warehouses; Where it was sent |
+| dispatched_at | timestamp |  |
+| received_at | timestamp | may be empty; Empty until the warehouse confirms receipt |
+| updated_at | timestamp | When the source last changed the row |
+
+## inbound_shipment_items.csv
+
+Business key: inbound_id, line_number, from version 2
+
+| Column | Type | Rules |
+|---|---|---|
+| inbound_id | id | references inbound_shipments |
+| po_id | id | references purchase_orders |
+| line_number | int | minimum 1; Line of the purchase order |
+| quantity | int | minimum 1; May exceed what was ordered |
 | updated_at | timestamp | When the source last changed the row |

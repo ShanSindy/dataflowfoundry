@@ -29,6 +29,8 @@ RULE_FOR_DEFECT = {
     "unknown_reference": "unknown_reference",
     "duplicate_row": "duplicate_row",
     "delivered_before_shipped": "delivered_before_shipped",
+    "cancelled_exceeds_ordered": "cancelled_exceeds_ordered",
+    "received_before_dispatched": "received_before_dispatched",
 }
 
 
@@ -85,6 +87,7 @@ def delivery_state(day):
 
 def test_committed_staging_migration_matches_the_contracts():
     assert (ROOT / "migrations" / "0002_staging.sql").read_text() == staging_ddl()
+    assert (ROOT / "migrations" / "0005_procurement.sql").read_text() == staging_ddl(2)
 
 
 def test_migrating_twice_changes_nothing(migrated):
