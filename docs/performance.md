@@ -127,25 +127,32 @@ includes file cache. Reconciliation memory grows with history, so it now bounds 
 ## Cost of purchasing
 
 Measured on 2026-12-26, `main` with contract version 1 data against purchasing with version 2 data,
-same profile and seed, run back to back, one run each. Version 2 also changes how retail stock is
+same profile and seed, one run each. The purchasing runs are on the code after review; the `main` runs
+were made earlier the same day, not back to back. Version 2 also changes how retail stock is
 replenished, so the retail rows are similar rather than identical.
 
 | | small main | small purchasing | standard main | standard purchasing | extended main | extended purchasing |
 |---|---|---|---|---|---|---|
 | Source rows | 103,930 | 112,433 | 1,079,007 | 1,185,537 | 3,861,833 | 4,320,848 |
-| First build | 6.3 s | 7.2 s | 11.7 s | 15.7 s | 41.4 s | 38.2 s |
-| Incremental build | 6.5 s | 7.2 s | 12.5 s | 15.8 s | 40.4 s | 40.4 s |
-| Full rebuild | 6.4 s | 6.8 s | 11.3 s | 14.7 s | 39.1 s | 43.3 s |
-| Reconcile | 1.5 s | 1.9 s | 5.3 s | 7.9 s | 19.7 s | 23.7 s |
-| Peak memory of the build | 145 MB | 145 MB | 418 MB | 421 MB | 993 MB | 1,063 MB |
-| Database size after loading | 41 MB | 47 MB | 277 MB | 305 MB | 932 MB | 1,036 MB |
+| First build | 6.3 s | 5.4 s | 11.7 s | 11.8 s | 41.4 s | 40.2 s |
+| Incremental build | 6.5 s | 5.6 s | 12.5 s | 12.5 s | 40.4 s | 39.5 s |
+| Full rebuild | 6.4 s | 5.4 s | 11.3 s | 11.9 s | 39.1 s | 39.3 s |
+| Reconcile | 1.5 s | 1.6 s | 5.3 s | 6.3 s | 19.7 s | 21.0 s |
+| Peak memory of the build | 145 MB | 145 MB | 418 MB | 436 MB | 993 MB | 987 MB |
+| Database size after loading | 41 MB | 47 MB | 277 MB | 306 MB | 932 MB | 1,045 MB |
 
-The same `main` extended incremental build measured 32.9 s earlier that day and 40.4 s here, so
-differences under about a quarter on this machine say little. A one-row correction, ingested and
-published, took 10.0 s and 31.0 s on `main` and 16.0 s and 33.7 s with purchasing (standard and
-extended, before the plan fix below). The swap that publishes usually takes under 0.1 s; once it
-took 2.0 s, waiting for a lock. Dashboard queries (42 chart aggregates) have a median of 0.6 ms or
-less and a slowest of 7.2 ms on extended.
+Purchasing does more work than `main`, so the cells where it is faster show noise, not a speed-up. An
+earlier purchasing run the same day was up to 4 s slower on standard and extended, and `main`'s own
+extended incremental build measured 32.9 s and 40.4 s. Differences under about a quarter on this
+machine say little. Reconciliation is slower and the database larger, by about a tenth on extended.
+The database container reached 1.8 GB on standard and its 2 GB limit on extended, which includes file
+cache.
+
+A one-row correction, ingested and published, took 10.0 s and 31.0 s on `main` and 16.0 s and 33.7 s
+with purchasing (standard and extended; measured before the plan fix below and the review changes, and
+not repeated). The swap that publishes usually takes under 0.1 s; once it took 2.0 s, waiting for a
+lock. Dashboard queries (42 chart aggregates) have a median of 0.6 ms or less and a slowest of 7.2 ms
+on extended.
 
 **A first build ran for 93 s in one model, fixed.** On the extended profile the first build took
 119 s, 93 s of it in `fct_purchase_order_line`. After its window and `DISTINCT ON` steps the planner
