@@ -1,6 +1,9 @@
 -- Grain: one row per purchase order line, current state. A commitment, not stock: quantities that
 -- arrived come only from inbound shipments with a confirmed receipt.
 -- Rebuilt in full each time, so a correction leaves nothing behind.
+-- Nested loops are ruled out: soon after a first load the planner can take these tables for tiny,
+-- and one such plan ran for 93 s instead of a few.
+{{ config(pre_hook='set local enable_nestloop = off') }}
 with versions as (
     select
         po_id,
