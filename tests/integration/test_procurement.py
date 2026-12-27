@@ -228,6 +228,38 @@ def test_a_header_cancelled_in_time_is_not_judged(purchasing):
     assert reconcile(purchasing / "data")["failed"] == []
 
 
+@pytest.mark.parametrize(
+    ("history", "due", "late"),
+    [
+        # Cancelled, reopened before the date, cancelled again after it: the line was owed.
+        ([("cancelled", 2), ("open", 3), ("cancelled", 9)], 10, 5),
+        # Cancelled in time and reopened only after the date: nothing was owed then.
+        ([("cancelled", 2), ("open", 8)], 0, 4),
+    ],
+)
+def test_a_reopened_order_is_judged_by_how_it_stood_on_the_date(purchasing, history, due, late):
+    build(purchasing, "2026-01-11", {
+        "purchase_orders": [order("PO8", status, day=day) for status, day in history]
+    })  # fmt: skip
+    transform(purchasing / "data")
+
+    assert lines("due_quantity")[("PO8", 1)] == [due]
+    assert performance("lines_late") == (late,)
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def test_a_fix_folder_cannot_move_the_first_promise(purchasing):
+    stamped_before_the_original = [
+        "PO8", 1, "P1", 10, 0, "2026-01-20", "2026-01-01T01:00:00Z"
+    ]  # fmt: skip
+    build(purchasing, "2026-01-01-fix1", {"purchase_order_lines": [stamped_before_the_original]})
+    transform(purchasing / "data")
+
+    assert lines("original_expected_date")[("PO8", 1)] == [date(2026, 1, 5)]
+    assert performance("lines_on_time", "lines_late") == (3, 5)
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
 def test_a_retail_delivery_does_not_make_purchasing_look_current(purchasing):
     build(purchasing, "2026-01-31", {"regions": [["R2", "South", at(31)]]})
     transform(purchasing / "data")
@@ -319,6 +351,10 @@ TAMPERED = {
         "performance_attribution",
         "UPDATE marts.mart_supplier_performance SET lines_on_time = lines_on_time + lines_late,"
         " lines_late = 0",
+    ),
+    "performance shown under another supplier's name": (
+        "performance_attribution",
+        "UPDATE marts.mart_supplier_performance SET supplier_name = 'Supplier 2'",
     ),
     "performance filed under another supplier": (
         "performance_attribution",

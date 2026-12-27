@@ -361,6 +361,12 @@ def _purchasing(
         ).join(warehouses, keys="warehouse_id", join_type="inner")
         mart_key = ("expected_month", "supplier_id", "warehouse_id")
         measures = performance(lines, data_through(data, deliveries))
+        for entity, key_column, name in (
+            ("suppliers", "supplier_id", "supplier_name"),
+            ("warehouses", "warehouse_id", "warehouse_name"),
+        ):
+            names = latest(data, deliveries, entity, (name,)).select([key_column, name])
+            measures = measures.join(names, keys=key_column, join_type="inner")
         yield "performance_attribution", "mart_supplier_performance", mart_key, measures
 
         key = ("inbound_id", "line_number")

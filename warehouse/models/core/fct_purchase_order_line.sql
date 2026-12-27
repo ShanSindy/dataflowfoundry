@@ -16,7 +16,8 @@ with versions as (
         lag(v.expected_date) over stamped as previous_expected_date,
         first_value(v.expected_date) over stamped as earliest_stamped_date,
         first_value(v.expected_date) over (
-            partition by v.po_id, v.line_number order by d.business_date, v.updated_at
+            partition by v.po_id, v.line_number
+            order by d.business_date, d.delivery_id, v.updated_at
         ) as first_delivered_date
     from {{ source('staging', 'purchase_order_lines') }} as v
     inner join {{ source('ops', 'delivery') }} as d on d.delivery_id = v.delivery_id
@@ -52,11 +53,22 @@ owed as (
         v.updated_at
 ),
 
-cancellations as (
-    select po_id, (min(updated_at) at time zone 'UTC')::date as cancelled_on
-    from {{ source('staging', 'purchase_orders') }}
-    where status = 'cancelled'
-    group by po_id
+-- Whether the order stood cancelled on that date: the header as it then was, or its first version.
+-- An order reopened before the date is owed again; one cancelled after it stays judged.
+header_then as (
+    select distinct on (p.po_id, p.line_number)
+        p.po_id,
+        p.line_number,
+        h.status = 'cancelled' as was_cancelled
+    from promises as p
+    inner join {{ source('staging', 'purchase_orders') }} as h on h.po_id = p.po_id
+    order by
+        p.po_id,
+        p.line_number,
+        ((h.updated_at at time zone 'UTC')::date <= p.original_expected_date) desc,
+        case when (h.updated_at at time zone 'UTC')::date <= p.original_expected_date
+            then h.updated_at end desc,
+        h.updated_at
 ),
 
 items as (
@@ -98,15 +110,12 @@ lines as (
         p.original_expected_date,
         l.expected_date as current_expected_date,
         p.expected_revisions,
-        case
-            when o.status = 'cancelled' and c.cancelled_on <= p.original_expected_date then 0
-            else d.quantity
-        end as due_quantity
+        case when t.was_cancelled then 0 else d.quantity end as due_quantity
     from {{ ref('stg_purchase_order_lines') }} as l
     inner join {{ ref('stg_purchase_orders') }} as o on o.po_id = l.po_id
     inner join promises as p on p.po_id = l.po_id and p.line_number = l.line_number
     inner join owed as d on d.po_id = l.po_id and d.line_number = l.line_number
-    left join cancellations as c on c.po_id = l.po_id
+    inner join header_then as t on t.po_id = l.po_id and t.line_number = l.line_number
 ),
 
 received as (

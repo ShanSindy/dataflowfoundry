@@ -54,11 +54,13 @@ def _history(data: Path, deliveries: list[str], entity: str, columns: list[str])
             day = date.fromisoformat(delivery_id[:10])
             table = table.append_column("_delivery", pa.repeat(number, table.num_rows))
             delivered = pa.repeat(pa.scalar(day, pa.date32()), table.num_rows)
+            table = table.append_column("_delivery_id", pa.repeat(delivery_id, table.num_rows))
             tables.append(table.append_column("_delivered_on", delivered))
     if not tables:
         types = {column_name(f): _ARROW.get(f.type, pa.string()) for f in BY_NAME[entity].fields}
         schema = pa.schema([(name, types[name]) for name in columns])
         empty = schema.empty_table().append_column("_delivery", pa.array([], pa.int64()))
+        empty = empty.append_column("_delivery_id", pa.array([], pa.string()))
         return empty.append_column("_delivered_on", pa.array([], pa.date32()))
     return pa.concat_tables(tables, promote_options="permissive")
 
@@ -90,7 +92,8 @@ def _promises(data: Path, deliveries: list[str]) -> pa.Table:
     by_line = history.group_by(LINE_KEY).aggregate([("_row", "min"), ("_moved", "sum")])
     by_line = by_line.sort_by([(name, "ascending") for name in LINE_KEY])
 
-    arrival = [(name, "ascending") for name in (*LINE_KEY, "_delivered_on", "updated_at")]
+    by_arrival = (*LINE_KEY, "_delivered_on", "_delivery_id", "updated_at")
+    arrival = [(name, "ascending") for name in by_arrival]
     arrived = _positions(history.drop_columns(["_row"]).sort_by(arrival))
     first = arrived.group_by(LINE_KEY).aggregate([("_row", "min")])
     first = first.sort_by([(name, "ascending") for name in LINE_KEY])
@@ -121,12 +124,32 @@ def _promises(data: Path, deliveries: list[str]) -> pa.Table:
     return promises.drop_columns(["_first_row", "_row_max"]).append_column("_owed", owed)
 
 
-def _cancelled_on(data: Path, deliveries: list[str]) -> pa.Table:
-    """The day each order was first reported cancelled on its header."""
-    history = _history(data, deliveries, "purchase_orders", ["po_id", "updated_at", "status"])
-    cancelled = history.filter(pc.equal(history["status"], "cancelled"))
-    first = cancelled.group_by(["po_id"]).aggregate([("updated_at", "min")])
-    return pa.table({"po_id": first["po_id"], "cancelled_on": _date(first["updated_at_min"])})
+def _cancelled_then(data: Path, deliveries: list[str], promises: pa.Table) -> pa.Table:
+    """Whether each line's order stood cancelled on the line's first expected date."""
+    columns = ["po_id", "updated_at", "status"]
+    history = _history(data, deliveries, "purchase_orders", columns)
+    order = [(name, "ascending") for name in ("po_id", "updated_at", "_delivery")]
+    history = _positions(history.sort_by(order))
+    once = history.group_by(["po_id", "updated_at"]).aggregate([("_row", "min")])
+    history = _positions(history.drop_columns(["_row"]).take(once["_row_min"]).sort_by(order))
+
+    dated = promises.select([*LINE_KEY, "original_expected_date"]).join(
+        history.select(["po_id", "updated_at", "_row"]), keys="po_id", join_type="inner"
+    )
+    first = dated.group_by(LINE_KEY).aggregate([("_row", "min")])
+    by_then = dated.filter(
+        pc.less_equal(_date(dated["updated_at"]), dated["original_expected_date"])
+    )
+    newest = by_then.group_by(LINE_KEY).aggregate([("_row", "max")])
+    found = first.join(newest, keys=LINE_KEY)
+    row = pc.coalesce(found["_row_max"], found["_row_min"])
+    return pa.table(
+        {
+            "po_id": found["po_id"],
+            "line_number": found["line_number"],
+            "_was_cancelled": pc.equal(history["status"].take(row), "cancelled"),
+        }
+    )
 
 
 def data_through(data: Path, deliveries: list[str]) -> date | None:
@@ -232,15 +255,13 @@ def purchasing(
     lines = lines.drop_columns(["updated_at"]).join(
         orders.drop_columns(["updated_at"]), keys="po_id", join_type="inner"
     )
-    lines = lines.join(_promises(data, deliveries), keys=LINE_KEY, join_type="inner")
+    promises = _promises(data, deliveries)
+    lines = lines.join(promises, keys=LINE_KEY, join_type="inner")
     lines = lines.join(warehouses, keys="warehouse_id", join_type="inner")
-    lines = lines.join(_cancelled_on(data, deliveries), keys="po_id")
-    in_time = pc.and_(
-        pc.equal(lines["status"], "cancelled"),
-        pc.less_equal(lines["cancelled_on"], lines["original_expected_date"]),
-    )
+    then = _cancelled_then(data, deliveries, promises)
+    lines = lines.join(then, keys=LINE_KEY, join_type="inner")
     committed = _positive(pc.subtract(lines["ordered_quantity"], lines["cancelled_quantity"]))
-    due = pc.if_else(pc.fill_null(in_time, False), 0, lines["_owed"])
+    due = pc.if_else(lines["_was_cancelled"], 0, lines["_owed"])
     lines = lines.append_column("committed_quantity", committed)
     lines = lines.append_column("due_quantity", due)
 
