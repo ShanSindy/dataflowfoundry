@@ -160,6 +160,89 @@ expects a few dozen rows where there are thousands, and chooses nested loops; an
 does not change that. On the standard profile the query took 6 to 8 s with them and 0.3 s without.
 The two purchasing facts now rule nested loops out, and the extended first build took 38 s.
 
+## Reducing the cost of checking
+
+Measured on 2026-12-27 on the `extended` profile with contract version 1 data (3,861,833 source rows),
+so that every version loads identical files. For each version the database was copied after the last
+day had been ingested and before it was built; each run restored that copy, restarted the database and
+built, five times. Medians, with the range of times:
+
+| | `0aa305f`, before checks | `4d899bf`, first gate | `main`, before purchasing | `main`, with purchasing code | this change |
+|---|---|---|---|---|---|
+| Incremental build | 13.5 s | 28.2 s | 34.5 s | 34.2 s | 26.2 s |
+| Range | 12.2-13.9 | 24.9-29.8 | 31.6-41.6 | 33.2-37.5 | 25.5-27.0 |
+| Largest pipeline process | 144 MB | 688 MB | 932 MB | 935 MB | 521 MB |
+| Pipeline container peak | 192 MB | 708 MB | 897 MB | 912 MB | 609 MB |
+| Database container peak | 574 MB | 719 MB | 1,107 MB | 1,097 MB | 1,329 MB |
+| Database CPU time | 20 s | 21 s | 31 s | 31 s | 27 s |
+| First build, one run | 19.2 s | 19.9 s | 45.4 s | 41.3 s | 22.5 s |
+
+`0aa305f` published without checking. Its build plus a separate `reconcile` took 18.2 s and 698 MB.
+"Largest pipeline process" is the highest resident memory of any one process. The container peaks are
+the kernel's figure for the whole container, file cache included. The increment is one day of 8,295
+rows; the number of keys it touched was not counted. Ingesting it takes a further 4 to 5 s on every
+version. Standalone `reconcile` went from 22.9 s and 1,002 MB on `main` to 17.1 s and 505 MB.
+
+**What the time was.** Profiling `main` showed that publication itself takes 0.05 s. Reconciliation
+took 20 s after a 12 s build: 9 s matching rows in the database, 4.5 s recomputing facts, 3 s
+recomputing totals and 3 s copying. The row-by-row check is not the whole regression: the first gate,
+which had none, already took 28 s here (its publication copied every row, 9 s of that).
+
+**What changed.** No check was removed or narrowed.
+
+- The file side of reconciliation reads only the delivery list and the validated files, so it now runs
+  while dbt builds. The comparison still waits for the build.
+- Each fact is matched in one grouped pass over both sides instead of `EXCEPT ALL` in each direction,
+  with `work_mem` raised to 256 MB for that transaction so it does not spill. On the largest facts
+  this took the matching from 8.7 s to 2.9 s.
+- glibc is told to return large freed blocks to the system. On its own this halved reconciliation's
+  peak with no change in time.
+
+**What it costs.** The database holds the recomputed facts in temporary tables at the same time rather
+than one after another, and its peak memory is higher. The build and the recomputation compete for
+CPU: dbt's part went from 12 to 16 s.
+With all facts held at once, the `extended` database grew by about 370 MB while the check ran, on
+top of the candidate copies; a full disk was not tested. A failed or interrupted build now waits for
+the recomputation to finish, holding the load lock, before the command returns (up to about a quarter
+of a minute on `extended`), and a recomputation that fails is reported only once dbt is done. The
+allocator thresholds can be overridden with `MALLOC_MMAP_THRESHOLD_` in a command-line run; no test
+guards the memory gain.
+
+On the smaller profiles (one run each, `benchmark.py`, version 2 data) incremental builds went from
+5.6 to 5.0 s (`small`) and 12.5 to 8.4 s (`standard`), and the build's largest process from 145 to
+144 MB and 436 to 216 MB.
+
+**The targets.** Memory is below the 688 MB of the first gate. Time is not: 26 s against its 16.7 s as
+measured then, and 28 s as measured now. The recomputation is now what the build waits for.
+
+Tried and not adopted, incremental build in seconds (three runs):
+
+| | 2 CPUs | 4 CPUs (`DFF_CPUS=4`) |
+|---|---|---|
+| This change | 26.2 | 23.9 |
+| Totals also computed on a second thread | 28.3, up to 760 MB | 16.8, ranging 15.5 to 22.0, 656 MB |
+
+More CPUs need no code change. The second thread is no help at the default two and costs memory.
+Going much further would mean checking only the keys a build touched, with the full comparison run
+periodically. That would let a misplaced row outside those keys reach dashboards until the next full
+run, so it was not done.
+
+**Purchasing has a cost.** The same code and profile with and without purchasing data:
+
+| | Version 1 | Version 2 |
+|---|---|---|
+| Source rows | 3,861,833 | 4,320,848 |
+| Incremental build, median of 5 | 26.2 s | 33.8 s |
+| `reconcile`, median of 3 | 17.1 s | 21.7 s |
+| First build, one run | 22.5 s | 33.1 s |
+| Largest pipeline process | 521 MB | 515 MB |
+| Database after loading | 934 MB | 1,035 MB |
+
+Version 2 adds 65,366 order lines and 72,532 receipt lines to the warehouse. Most of the extra time is
+reading the purchase history to recompute them. The earlier comparison above, which found build times
+within noise, was wrong about this: it set different code against each other. Dashboard queries on
+version 2 have a median of 0.7 ms and a slowest of 7.1 ms.
+
 ## Limits
 
 - One machine, one run per figure, synthetic data with a simple shape.
