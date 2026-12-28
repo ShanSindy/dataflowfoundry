@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from dataflowfoundry.reconcile import latest
+from dataflowfoundry.versions import latest
 
 
 def at(day):
