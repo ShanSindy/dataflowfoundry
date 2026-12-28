@@ -293,9 +293,8 @@ def test_a_corrected_order_line_sent_alone_restates_its_order(built_scenario):
     transform()
 
     assert rows("SELECT quantity FROM marts.fct_order_line WHERE order_id = 'O2'") == [(3,)]
-    assert rows(
-        "SELECT ordered_units FROM marts.fct_order_fulfillment WHERE order_id = 'O2'"
-    ) == [(3,)]
+    units = "SELECT ordered_units FROM marts.fct_order_fulfillment WHERE order_id = 'O2'"
+    assert rows(units) == [(3,)]
     assert reconcile(built_scenario / "data")["failed"] == []
     assert_incremental_equals_full_refresh()
 
@@ -307,6 +306,30 @@ def test_copied_facts_are_not_left_for_autovacuum_to_hold_up_publication(built_s
         "SELECT relname FROM pg_class WHERE relnamespace = 'marts'::regnamespace"
         " AND 'autovacuum_vacuum_insert_threshold=-1' = ANY(reloptions) ORDER BY 1"
     ) == [(table,) for table in sorted(FACTS)]
+
+
+def test_an_item_moved_to_an_order_no_header_ever_named_reaches_that_order(built_scenario):
+    """SH2 has only ever been O1's. Its item is re-sent, alone, as part of O4."""
+    inbox, data = built_scenario / "inbox", built_scenario / "data"
+    at = "2026-01-06T09:00:00Z"
+    write_delivery(inbox, "2026-01-06", {
+        "orders": [["O4", "CU1", "W1", at, "2026-01-08", "placed", "USD", at]],
+        "order_items": [["O4", 2, "P2", 1, "5.00", "0.00", at]],
+    })  # fmt: skip
+    load(inbox, data, "2026-01-06")
+    transform()
+    write_delivery(inbox, "2026-01-07", {
+        "shipment_items": [["SH2", "O4", 2, 1, "2026-01-07T09:00:00Z"]]
+    })  # fmt: skip
+    load(inbox, data, "2026-01-07")
+    transform()
+
+    assert rows(
+        "SELECT order_id, shipped_quantity FROM marts.fct_order_line"
+        " WHERE order_id IN ('O1', 'O4') AND line_number = 2 ORDER BY 1"
+    ) == [("O1", 1), ("O4", 1)]
+    assert reconcile(data)["failed"] == []
+    assert_incremental_equals_full_refresh()
 
 
 def test_an_order_without_lines_is_not_reported_as_a_difference(built_scenario):
