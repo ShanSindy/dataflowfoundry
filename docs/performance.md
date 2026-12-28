@@ -320,3 +320,42 @@ Indexes and the dbt models' query plans were not studied further.
 - No concurrent dashboard users were simulated.
 - Row-by-row Python validation and one load lock cap ingestion throughput; no parallelism.
 - Not measured beyond 4.3 million rows. Reconcile memory still grows with history.
+
+## Fetching what changed by index
+
+Measured on 2026-12-28 on the `extended` profile, `main` `97dd96c` against `1a28bd6`, with the method
+of the previous section (same snapshot per contract version, only the pipeline image differs,
+rotated runs, medians with ranges, 2 GB per container). These runs were not made at the same time as
+the tables above and should not be compared with them.
+
+| Incremental build | `main` | this change |
+|---|---|---|
+| Version 1, 2 CPUs, five runs | 22.8 s (21.9-23.9) | 18.6 s (15.2-18.6) |
+| Version 2, 2 CPUs, five runs | 24.4 s (22.8-24.9) | 19.1 s (18.5-21.2) |
+| Version 1, 4 CPUs, three runs | 15.3 s (15.1-15.5) | 13.9 s (13.8-14.1) |
+| Version 2, 4 CPUs, nine runs | 16.6 s (16.3-23.8) | 17.8 s (15.7-20.2) |
+| Database CPU time, 2 CPUs, versions 1 and 2 | 22.5 and 26.1 s | 19.4 and 23.6 s |
+| Largest pipeline process, 2 CPUs | 508 and 514 MB | 507 and 514 MB |
+| Database container peak, 2 CPUs | 1,066 and 1,215 MB | 1,040 and 1,264 MB |
+
+All 28 reconciliation figures were equal between the two versions.
+
+**What the time was.** dbt timings and `auto_explain` showed two things. Finding the changed orders
+read whole staging tables, about 4 of the 5 to 6 seconds of each order fact. And publication waited
+about 4 s: it locks each candidate, autovacuum was still vacuuming the copied facts, and PostgreSQL
+cancels it only after the waiter has blocked for `deadlock_timeout`, one table at a time.
+
+**What changed.** New rows and their records are fetched by index; the snapshot fact picks current
+versions only for the dates of new records; `dim_date` reads the snapshot range from the index; the
+stock replay test sorts its ids byte by byte; and copied facts are not vacuumed for inserts.
+
+**Not shown.** 16.7 s is not met on 2 CPUs (18.6 s and 19.1 s). 4 CPUs is a different allocation,
+not evidence for the 2-CPU target. For version 2 on 4 CPUs there is no demonstrated gain: `main` took
+about 16.4 s when publication did not wait and 22.5 s when it did, this change between 15.7 and
+20.2 s. Its slower runs were not explained; in a few instrumented builds the Python recomputation,
+which this change does not touch, varied from 12 to 15 s and finished last.
+
+**Large incremental builds.** With the facts emptied, so that every order is new, this change built
+in 39 s. `main` failed the same case once with `could not resize shared memory segment` (the
+database container has Docker's default 64 MB of `/dev/shm`). That can happen on a first build that
+follows `init-warehouse` without `--full-refresh`.
