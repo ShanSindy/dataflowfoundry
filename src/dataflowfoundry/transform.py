@@ -127,8 +127,12 @@ def _prepare_candidates(conn: psycopg.Connection, *, full_refresh: bool) -> None
             if name in left:
                 conn.execute(f"DROP {left[name]} {CANDIDATE}.{name} CASCADE".encode())
             if incremental and not full_refresh and name in published:
+                # Autovacuum would start on the copy at once and publication would then wait to
+                # cancel it, about a second a table. The next build replaces the copy anyway.
                 conn.execute(
-                    f"CREATE TABLE {CANDIDATE}.{name} AS TABLE {PUBLISHED}.{name}".encode()
+                    f"CREATE TABLE {CANDIDATE}.{name}"
+                    " WITH (autovacuum_vacuum_insert_threshold = -1)"
+                    f" AS TABLE {PUBLISHED}.{name}".encode()
                 )
                 conn.execute(f"ANALYZE {CANDIDATE}.{name}".encode())
 
