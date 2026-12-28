@@ -94,7 +94,7 @@ def _manifest_files(manifest: object, delivery_id: str) -> tuple[SourceFile, ...
 def read_delivery(inbox: Path, delivery_id: str, folder: Path | None = None) -> Delivery:
     """Verify a delivery folder. `folder` overrides the location (used for the raw copy)."""
     path = folder if folder is not None else inbox / delivery_id
-    # Nothing by that name is told apart from a folder that is wrong. Only a plain name is looked up.
+    # Nothing by that name is not the same as a wrong folder. Only a plain name is looked up.
     if delivery_id == Path(delivery_id).name != ".." and not os.path.lexists(path):
         raise DeliveryError("not_found", f"no delivery folder {delivery_id}")
     business_date = parse_delivery_id(delivery_id)

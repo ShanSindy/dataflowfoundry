@@ -1,10 +1,14 @@
 """What operators are told about each delivery and about what dashboards show."""
 
+import shutil
+
 import pytest
 
+from dataflowfoundry import cli
 from dataflowfoundry import transform as module
 from dataflowfoundry.config import db_settings
-from dataflowfoundry.load import process_delivery
+from dataflowfoundry.db import connect
+from dataflowfoundry.load import process_delivery, process_inbox
 from dataflowfoundry.transform import TransformError, transform
 
 from .deliveries import write_delivery
@@ -15,7 +19,7 @@ from .test_warehouse import rows
 pytestmark = pytest.mark.integration
 
 STATUS = (
-    "SELECT last_publication_id, deliveries_awaiting_publication, failed_deliveries,"
+    "SELECT last_publication_id, deliveries_awaiting_publication, unresolved_refusals,"
     " published_business_date::text FROM marts.mart_data_status"
 )
 
@@ -79,8 +83,8 @@ def test_a_refused_delivery_and_each_source_are_reported(built_scenario):
     )
 
     assert refused["outcome"] == "failed"
-    assert history("2026-01-07", "state", "quality_status", "attempts", "rejected_rows") == (
-        "failed", "refused", 1, None,
+    assert history("2026-01-07", "load_result", "current_status", "attempts", "rejected_rows") == (
+        "refused", "refused", 1, None,
     )  # fmt: skip
     assert status()[2] == 1
     behind = dict(rows("SELECT entity, days_behind FROM marts.mart_data_sources", role="bi"))
@@ -99,9 +103,229 @@ def test_a_delivery_refused_before_it_was_recorded_still_shows(built_scenario):
     )
 
     assert refused["outcome"] == "failed"
-    state, quality, business_date, rejected, run = history(
-        "2026-01-08", "state", "quality_status", "business_date", "rejected_rows", "last_run_id"
-    )
-    assert (state, quality, business_date, rejected) == ("failed", "refused", None, None)
+    result, current, business_date, rejected, run = history(
+        "2026-01-08", "load_result", "current_status", "business_date", "rejected_rows",
+        "last_run_id",
+    )  # fmt: skip
+    assert (result, current, business_date, rejected) == ("refused", "refused", None, None)
     assert run is not None
     assert status()[2] == 1
+
+
+def send(folder, name):
+    """A valid delivery of one row, a newer version of the region."""
+    write_delivery(folder / "inbox", name, {"regions": [["R1", "North", f"{name[:10]}T00:00:00Z"]]})
+
+
+def load(folder, name, **options):
+    return process_delivery(
+        db_settings("ingest"), folder / "inbox", folder / "data", name, **options
+    )
+
+
+def check_source(folder):
+    return cli.main(["check-source", "--inbox", str(folder / "inbox")])
+
+
+def build(folder):
+    return cli.main(["transform", "--data", str(folder / "data")])
+
+
+def reconcile(folder):
+    return cli.main(["reconcile", "--data", str(folder / "data")])
+
+
+def shown(*columns):
+    return rows(f"SELECT {', '.join(columns)} FROM marts.mart_data_status", role="bi")[0]
+
+
+def source(delivery):
+    return history(delivery, "load_result", "source_status", "current_status")
+
+
+@pytest.mark.parametrize("damage", ["missing", "invalid", "changed"])
+def test_a_loaded_delivery_whose_folder_is_no_longer_right_is_not_clean(built_scenario, damage):
+    name = "2026-01-02"
+    folder = built_scenario / "inbox" / name
+    kept = built_scenario / "kept"
+    assert check_source(built_scenario) == 0
+    before = source(name)
+    assert before[1] == "intact"
+    shutil.copytree(folder, kept)
+    if damage == "missing":
+        shutil.rmtree(folder)
+    elif damage == "invalid":
+        next(folder.glob("*.csv")).write_text("tampered")
+    else:  # a consistent manifest, but not the files that were loaded
+        shutil.rmtree(folder)
+        send(built_scenario, name)
+
+    check_source(built_scenario)
+
+    assert source(name) == (before[0], damage, f"source {damage}")
+    assert shown("source_problems") == (1,)
+
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(kept, folder)
+    assert check_source(built_scenario) == 0
+
+    assert source(name) == before
+    assert shown("source_problems") == (0,)
+    # What was wrong stays on record.
+    assert rows(
+        "SELECT state FROM ops.source_state WHERE delivery_id = '2026-01-02'"
+        " ORDER BY observation_id"
+    ) == [("intact",), (damage,), ("intact",)]
+
+
+def test_ingesting_notices_a_folder_that_has_gone(built_scenario):
+    shutil.rmtree(built_scenario / "inbox" / "2026-01-02")
+
+    process_inbox(db_settings("ingest"), built_scenario / "inbox", built_scenario / "data")
+
+    assert source("2026-01-02")[1:] == ("missing", "source missing")
+
+
+def test_an_unchanged_source_extends_one_observation(built_scenario):
+    check_source(built_scenario)
+    first = history("2026-01-02", "source_status_since", "source_checked_at")
+    check_source(built_scenario)
+    again = history("2026-01-02", "source_status_since", "source_checked_at")
+
+    assert again[0] == first[0] and again[1] > first[1]
+
+
+def test_a_mistyped_name_is_not_a_refused_delivery(built_scenario):
+    before = shown("unresolved_refusals")
+
+    for name in ("2026-01-20", "2026-1-5"):
+        assert load(built_scenario, name)["failure_class"] == "not_found"
+
+    assert history("2026-01-20", "load_result", "current_status", "refusals") == (
+        "never found", "name not found", 0,
+    )  # fmt: skip
+    assert history("2026-1-5", "current_status") == ("name not found",)
+    assert shown("unresolved_refusals") == before
+    assert rows("SELECT count(*) FROM ops.source_state WHERE delivery_id LIKE '2026-1-%'") == [(0,)]
+
+
+def refuse(folder, name):
+    at = f"{name[:10]}T09:00:00Z"
+    write_delivery(folder / "inbox", name, {
+        "order_items": [["NOPE", 1, "P1", 1, "12.00", "0.00", at]],
+    })  # fmt: skip
+    assert load(folder, name)["outcome"] == "failed"
+
+
+def test_a_refusal_stays_on_record_after_the_delivery_is_put_right(built_scenario):
+    name = "2026-01-07"  # refused before anything of it was kept, so the name can be sent again
+    folder = built_scenario / "inbox" / name
+    folder.mkdir()
+    (folder / "manifest.json").write_text("half written")
+    assert load(built_scenario, name)["outcome"] == "failed"
+    assert load(built_scenario, name)["outcome"] == "failed"  # tried again, unchanged
+    assert shown("unresolved_refusals") == (1,)
+    shutil.rmtree(folder)
+    send(built_scenario, name)
+
+    assert load(built_scenario, name)["outcome"] == "loaded"
+
+    assert history(name, "load_result", "current_status", "attempts", "refusals") == (
+        "loaded", "clean", 3, 2,
+    )  # fmt: skip
+    assert shown("unresolved_refusals") == (0,)
+
+
+@pytest.mark.parametrize("resolved_by", ["a correction", "removing the folder"])
+def test_a_refusal_is_resolved_by_a_correction_or_a_withdrawal(built_scenario, resolved_by):
+    refuse(built_scenario, "2026-01-07")
+    if resolved_by == "a correction":
+        send(built_scenario, "2026-01-07-fix")
+        assert load(built_scenario, "2026-01-07-fix")["outcome"] == "loaded"
+        expected = ("refused, correction loaded", "2026-01-07-fix")
+    else:
+        shutil.rmtree(built_scenario / "inbox" / "2026-01-07")
+        check_source(built_scenario)
+        expected = ("refused, folder removed", None)
+
+    assert history("2026-01-07", "current_status", "correction_delivery_id") == expected
+    assert history("2026-01-07", "load_result", "refusals") == ("refused", 1)
+    assert shown("unresolved_refusals") == (0,)
+
+
+def test_a_delivery_that_arrives_after_later_ones_is_marked(built_scenario):
+    send(built_scenario, "2025-12-30")
+
+    assert load(built_scenario, "2025-12-30")["outcome"] == "loaded"
+
+    assert history("2025-12-30", "arrived_late") == (True,)
+    assert history("2026-01-02", "arrived_late") == (False,)
+
+
+def test_an_attempt_that_was_cut_off_shows_as_unfinished(built_scenario):
+    with connect(db_settings("ingest"), autocommit=True) as conn:
+        conn.execute("INSERT INTO ops.run (delivery_id) VALUES ('2026-01-09')")
+
+    assert history("2026-01-09", "current_status") == ("unfinished attempt",)
+
+
+def test_validation_state_follows_the_newest_check_of_the_publication(built_scenario, monkeypatch):
+    state = ("last_publication_state", "last_publication_id", "last_validated_publication_id")
+    add_an_order(built_scenario)
+    assert build(built_scenario) == 0
+    first = shown(*state)[1]
+    assert shown(*state) == ("validated", first, first)
+    assert shown("last_build_result") == ("published",)
+
+    transform()  # without files to hold it against
+    assert shown(*state) == ("unchecked", first + 1, first)
+
+    assert reconcile(built_scenario) == 0
+    assert shown(*state) == ("validated", first + 1, first + 1)
+
+    with connect(db_settings("transform")) as conn:
+        conn.execute("UPDATE marts.fct_order_line SET quantity = quantity + 1")
+    assert reconcile(built_scenario) == 1
+    assert shown(*state) == ("failed validation", first + 1, first)
+
+    def broken(*args):
+        raise TransformError("dbt failed")
+
+    monkeypatch.setattr(module, "_dbt", broken)
+    assert build(built_scenario) == 1
+    assert shown("last_build_result") == ("build error",)
+    assert shown(*state) == ("failed validation", first + 1, first)
+
+
+def test_a_check_with_loads_waiting_judges_no_publication(built_scenario):
+    add_an_order(built_scenario)
+    before = shown("last_publication_state", "last_publication_id")
+
+    assert reconcile(built_scenario) == 1  # the new order is not published yet
+
+    assert shown("last_publication_state", "last_publication_id") == before
+    last = "SELECT result, publication_id FROM ops.step ORDER BY step_id DESC LIMIT 1"
+    assert rows(last) == [("failed", None)]
+
+
+def test_times_and_numbers_follow_one_another_through_the_pipeline(built_scenario):
+    add_an_order(built_scenario)
+    assert build(built_scenario) == 0
+    assert reconcile(built_scenario) == 0
+
+    seen, processed, published, publication, run = history(
+        "2026-01-06",
+        "first_seen_at", "processed_at", "published_at", "publication_id", "last_run_id",
+    )  # fmt: skip
+    [(started, finished)] = rows(
+        f"SELECT started_at, finished_at FROM ops.run WHERE run_id = {run}"
+    )
+    assert seen == started <= processed <= finished <= published
+    steps = rows(
+        "SELECT step, started_at, finished_at, publication_id FROM ops.step"
+        " ORDER BY step_id DESC LIMIT 2"
+    )
+    (check, check_start, check_end, checked), (built, start, end, made) = steps
+    assert (built, check) == ("transform", "reconcile")
+    assert made == checked == publication
+    assert start <= published <= end <= check_start <= check_end

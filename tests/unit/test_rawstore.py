@@ -54,16 +54,20 @@ def test_stored_raw_data_is_never_replaced_by_different_content(inbox, tmp_path)
     assert error.value.failure_class == "conflict"
 
 
-@pytest.mark.parametrize(
-    "delivery_id",
-    ["..", "../secrets", "2026-01-02/..", "2026-13-01", "", "C:\\x", "2026-01-02\n"],
-)
+@pytest.mark.parametrize("delivery_id", ["..", "../secrets", "2026-01-02/..", ""])
 def test_delivery_names_cannot_escape_the_inbox(inbox, delivery_id):
     assert failure(inbox, delivery_id) == "invalid_source"
 
 
+@pytest.mark.parametrize("delivery_id", ["2026-13-01", "2026-1-2", "2026-01-02\n"])
+def test_a_mistyped_name_is_told_apart_from_a_folder_that_is_wrong(inbox, delivery_id):
+    assert failure(inbox, delivery_id) == "not_found"
+    (inbox / delivery_id).mkdir()
+    assert failure(inbox, delivery_id) == "invalid_source"
+
+
 def test_missing_delivery_and_missing_manifest(inbox):
-    assert failure(inbox, "2030-01-01") == "invalid_source"
+    assert failure(inbox, "2030-01-01") == "not_found"
     (inbox / DAY / "manifest.json").unlink()
     assert failure(inbox) == "manifest_error"
 
