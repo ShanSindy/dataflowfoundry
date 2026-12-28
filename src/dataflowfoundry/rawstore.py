@@ -99,7 +99,7 @@ def read_delivery(inbox: Path, delivery_id: str, folder: Path | None = None) -> 
         raise DeliveryError("not_found", f"no delivery folder {delivery_id}")
     business_date = parse_delivery_id(delivery_id)
     if path.is_symlink() or not path.is_dir():
-        raise DeliveryError("invalid_source", f"no delivery folder {delivery_id}")
+        raise DeliveryError("invalid_source", f"{delivery_id} is a symbolic link or not a folder")
     manifest_path = path / "manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise DeliveryError("manifest_error", "manifest.json is missing")

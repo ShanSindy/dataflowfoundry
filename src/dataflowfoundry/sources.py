@@ -54,6 +54,7 @@ def record(conn: psycopg.Connection, delivery_id: str, observation: Observation)
                     SELECT FROM ops.run WHERE delivery_id = %(id)s AND outcome = 'failed'
                         AND failure_class IS DISTINCT FROM 'not_found'
                         AND coalesce(detail, '') NOT LIKE 'no delivery folder %%'
+                        AND coalesce(detail, '') NOT LIKE 'delivery name must be %%'
                 )
             )
         """,

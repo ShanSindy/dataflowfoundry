@@ -107,7 +107,8 @@ def test_a_delivery_refused_before_it_was_recorded_still_shows(built_scenario):
         "2026-01-08", "load_result", "current_status", "business_date", "rejected_rows",
         "last_run_id",
     )  # fmt: skip
-    assert (result, current, business_date, rejected) == ("refused", "refused", None, None)
+    expected = ("refused", "refused", "2026-01-08", None)
+    assert (result, current, str(business_date), rejected) == expected
     assert run is not None
     assert status()[2] == 1
 
@@ -361,6 +362,7 @@ def test_what_an_earlier_release_recorded_is_read_correctly(built_scenario):
         for name, kind, detail in (
             ("2026-01-30", "invalid_source", "no delivery folder 2026-01-30"),
             ("2026-01-31", "manifest_error", "manifest.json is missing"),
+            ("2026-1-5", "invalid_source", "delivery name must be YYYY-MM-DD[-suffix]"),
         ):
             conn.execute(
                 "INSERT INTO ops.run (delivery_id, finished_at, outcome, failure_class, detail)"
@@ -372,6 +374,7 @@ def test_what_an_earlier_release_recorded_is_read_correctly(built_scenario):
 
     assert history("2026-01-30", "current_status") == ("name not found",)
     assert history("2026-01-31", "current_status") == ("refused, folder removed",)
+    assert history("2026-1-5", "current_status") == ("name not found",)
     assert shown("unresolved_refusals") == (1,)
 
 
@@ -403,3 +406,33 @@ def test_a_reprocess_without_a_raw_copy_does_not_disown_the_name(built_scenario)
     assert load(built_scenario, "2026-01-07", reprocess=True)["outcome"] == "failed"
 
     assert source("2026-01-07") == ("not loaded", "intact", "waiting to load")
+
+
+def test_only_a_delivery_loaded_after_the_refusal_corrects_it(built_scenario):
+    assert load(built_scenario, "2026-01-07-fix2")["failure_class"] == "not_found"  # too early
+    send(built_scenario, "2026-01-07-fix1")
+    assert load(built_scenario, "2026-01-07-fix1")["outcome"] == "loaded"
+
+    refuse(built_scenario, "2026-01-07-fix2")
+
+    assert history("2026-01-07-fix2", "current_status") == ("refused",)
+    assert shown("unresolved_refusals") == (1,)
+
+
+def test_a_folder_that_is_a_link_is_a_refusal(built_scenario):
+    (built_scenario / "inbox" / "2026-01-07").symlink_to(built_scenario / "inbox" / "2026-01-02")
+
+    assert load(built_scenario, "2026-01-07")["outcome"] == "failed"
+
+    assert history("2026-01-07", "load_result", "current_status") == ("refused", "refused")
+    assert str(history("2026-01-07", "business_date")[0]) == "2026-01-07"
+
+
+def test_a_path_in_place_of_a_name_records_nothing(built_scenario):
+    inbox, data = str(built_scenario / "inbox"), str(built_scenario / "data")
+    before = rows("SELECT count(*) FROM ops.run")
+
+    command = ["ingest", "--inbox", inbox, "--data", data, "--delivery", "./2026-01-20"]
+
+    assert cli.main(command) == 2
+    assert rows("SELECT count(*) FROM ops.run") == before

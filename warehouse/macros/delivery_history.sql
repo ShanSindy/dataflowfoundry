@@ -19,6 +19,15 @@ with attempts as (
             where outcome = 'failed' and failure_class is distinct from 'not_found'
                 and coalesce(detail, '') not like 'no delivery folder %'
         ) as refusals,
+        min(finished_at) filter (
+            where outcome = 'failed' and failure_class is distinct from 'not_found'
+                and coalesce(detail, '') not like 'no delivery folder %'
+        ) as first_refused_at,
+        -- Every failure was about the name alone, which says nothing of a folder having existed.
+        bool_and(
+            failure_class = 'not_found' or coalesce(detail, '') like 'no delivery folder %'
+            or coalesce(detail, '') like 'delivery name must be %'
+        ) filter (where outcome = 'failed') as only_the_name_failed,
         max(finished_at) as last_finished_at,
         min(finished_at) filter (where outcome = 'loaded') as first_loaded_at,
         max(run_id) as last_run_id,
@@ -75,6 +84,8 @@ described as (
         case
             when d.state = 'loaded' and d.rejected_rows > 0 then 'loaded, records quarantined'
             when d.state = 'loaded' then 'loaded'
+            when d.load_seq is null and i.delivery_id is null and a.only_the_name_failed
+                then 'never found'
             when d.load_seq is not null or a.refusals > 0 then 'refused'
             when d.state = 'not loaded' then 'not loaded'
             when a.ever_failed is not true then 'unfinished'
@@ -88,7 +99,7 @@ described as (
             inner join attempts as ca on ca.delivery_id = c.delivery_id
             where c.state = 'loaded' and c.delivery_id <> d.delivery_id
                 and starts_with(c.delivery_id, left(d.delivery_id, 10) || '-')
-                and ca.first_loaded_at > a.first_seen_at
+                and ca.first_loaded_at > a.first_refused_at
         ) end as correction_delivery_id,
         d.state = 'loaded' and exists (
             select from {{ source('ops', 'delivery') }} as o
@@ -103,7 +114,14 @@ described as (
 
 select
     h.delivery_id,
-    h.business_date,
+    -- A delivery that was never loaded is dated by its name, so date filters do not hide it.
+    coalesce(
+        h.business_date,
+        case when pg_input_is_valid(left(h.delivery_id, 10), 'date')
+            and h.delivery_id ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}(-[a-z0-9]+)?$'
+            then left(h.delivery_id, 10)::date
+        end
+    ) as business_date,
     case
         when h.load_result = 'never found' then 'name not found'
         when h.load_result = 'unfinished' then 'unfinished attempt'
