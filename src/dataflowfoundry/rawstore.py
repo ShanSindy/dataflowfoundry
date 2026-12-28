@@ -93,10 +93,13 @@ def _manifest_files(manifest: object, delivery_id: str) -> tuple[SourceFile, ...
 
 def read_delivery(inbox: Path, delivery_id: str, folder: Path | None = None) -> Delivery:
     """Verify a delivery folder. `folder` overrides the location (used for the raw copy)."""
-    business_date = parse_delivery_id(delivery_id)
     path = folder if folder is not None else inbox / delivery_id
+    # Nothing by that name is not the same as a wrong folder. Only a plain name is looked up.
+    if delivery_id == Path(delivery_id).name != ".." and not os.path.lexists(path):
+        raise DeliveryError("not_found", f"no delivery folder {delivery_id}")
+    business_date = parse_delivery_id(delivery_id)
     if path.is_symlink() or not path.is_dir():
-        raise DeliveryError("invalid_source", f"no delivery folder {delivery_id}")
+        raise DeliveryError("invalid_source", f"{delivery_id} is a symbolic link or not a folder")
     manifest_path = path / "manifest.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         raise DeliveryError("manifest_error", "manifest.json is missing")

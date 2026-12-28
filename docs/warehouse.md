@@ -73,6 +73,16 @@ A failure at any step leaves `marts` as it was, and the failed candidates stay i
 inspection until the next build, or until `init-warehouse` has something to create. See [decision 0004](decisions/0004-audited-publication.md). The
 `mart_data_*` views read operational tables directly, so failed loads and builds still show.
 
+Each publication is recorded in `ops.publication` in the transaction that makes it visible. Only this
+release records them, so after an upgrade or a return from an earlier release the status is behind
+what readers see until the next `transform`. `mart_data_history` gives each delivery's first
+attempt, processing and publication times, `mart_data_status` the last publication and what is still
+waiting, and `mart_data_sources` how far each source file is behind the newest delivery. The states
+they report are defined in [data quality](data-quality.md#what-operators-are-told). Refused
+deliveries have no row counts; their quarantined records are in the lake. The source's own write time
+is not known. Deliveries published before this record existed show the first
+publication made after the upgrade.
+
 `dff reconcile` additionally recomputes totals from the validated Parquet files in Python and
 compares them with the warehouse, including refunds and shipped units as attributed to order lines
 and orders. It also checks that the files still hold the number of rows recorded as accepted.
