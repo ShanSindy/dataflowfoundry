@@ -19,7 +19,7 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -200,18 +200,21 @@ def _build_and_check(
 
     The recomputation reads only the delivery list and the files, both settled by the load lock,
     so it starts at once. Nothing is compared until the build is done. If the build fails or is
-    interrupted, the recomputation is told to stop and is still waited for.
+    interrupted, the recomputation is told to stop, its running statement is cancelled, and it is
+    still waited for.
     """
     stop = threading.Event()
     # The pool is left, and so waited for, before the connection its thread uses is closed.
     with connect(settings, autocommit=True) as checker, ThreadPoolExecutor(1) as pool:
-        files = pool.submit(prepare, checker, data, stop.is_set)
         try:
+            files = pool.submit(prepare, checker, data, stop.is_set)
             _prepare_candidates(conn, full_refresh=full_refresh)
             results = _build(conn, settings, arguments)
             recomputed = files.result()  # an interrupt while waiting here stops it too
         except BaseException:
             stop.set()
+            with suppress(psycopg.Error):  # the failure that brought us here is the one to report
+                checker.cancel_safe(timeout=10)
             raise
         return results, compare(checker, recomputed, CANDIDATE)["failed"]
 
