@@ -14,11 +14,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -188,18 +189,34 @@ def _build(
 
 
 def _build_and_check(
-    conn: psycopg.Connection, settings: DbSettings, arguments: list[str], data: Path
+    conn: psycopg.Connection,
+    settings: DbSettings,
+    arguments: list[str],
+    data: Path,
+    *,
+    full_refresh: bool,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Build the candidates while recomputing from the files, then hold one against the other.
 
     The recomputation reads only the delivery list and the files, both settled by the load lock,
-    so it does not matter how far the build has got. Nothing is compared until the build is done.
+    so it starts at once. Nothing is compared until the build is done. If the build fails or is
+    interrupted, the recomputation is told to stop, its running statement is cancelled, and it is
+    still waited for.
     """
+    stop = threading.Event()
     # The pool is left, and so waited for, before the connection its thread uses is closed.
     with connect(settings, autocommit=True) as checker, ThreadPoolExecutor(1) as pool:
-        files = pool.submit(prepare, checker, data)
-        results = _build(conn, settings, arguments)
-        return results, compare(checker, files.result(), CANDIDATE)["failed"]
+        try:
+            files = pool.submit(prepare, checker, data, stop.is_set)
+            _prepare_candidates(conn, full_refresh=full_refresh)
+            results = _build(conn, settings, arguments)
+            recomputed = files.result()  # an interrupt while waiting here stops it too
+        except BaseException:
+            stop.set()
+            with suppress(psycopg.Error):  # the failure that brought us here is the one to report
+                checker.cancel_safe(timeout=10)
+            raise
+        return results, compare(checker, recomputed, CANDIDATE)["failed"]
 
 
 def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[str, Any]:
@@ -208,11 +225,13 @@ def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[s
     arguments = ["build", "--full-refresh"] if full_refresh else ["build"]
     failed: list[str] = []
     with _load_lock(settings) as conn:
-        _prepare_candidates(conn, full_refresh=full_refresh)
         if data is None:
+            _prepare_candidates(conn, full_refresh=full_refresh)
             results = _build(conn, settings, arguments)
         else:
-            results, failed = _build_and_check(conn, settings, arguments, data)
+            results, failed = _build_and_check(
+                conn, settings, arguments, data, full_refresh=full_refresh
+            )
         if not failed:
             _publish(conn)
     summary = Counter(r["status"] for r in results)

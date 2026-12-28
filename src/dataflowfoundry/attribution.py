@@ -11,7 +11,7 @@ Queries here are built only from the names in this file; `schema` is never taken
 
 import hashlib
 import io
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
+from dataflowfoundry import totals
 from dataflowfoundry.purchase_attribution import (
     LINE_KEY,
     data_through,
@@ -126,8 +127,8 @@ def _zero_if_missing(table: pa.Table, name: str) -> pa.Table:
     return table.set_column(index, name, pc.fill_null(table[name], 0))
 
 
-def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
-    """One fact at a time, so only one is held in memory."""
+def _expected(data: Path, deliveries: list[str], found: dict[str, int]) -> Iterator[Expected]:
+    """One fact at a time, so only one is held in memory. Puts the file totals in `found`."""
 
     def current(entity: str, *columns: str) -> pa.Table:
         return latest(data, deliveries, entity, columns)
@@ -137,6 +138,7 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
     orders = current(
         "orders", "customer_id", "warehouse_id", "ordered_at", "promised_ship_date", "status"
     )
+    as_read = orders
     orders = pa.table(
         {
             "order_id": orders["order_id"],
@@ -157,6 +159,12 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
         "returns", "order_id", "line_number", "quantity", "refund_amount_cents", "returned_at",
         "reason",
     )  # fmt: skip
+    shipments = current(
+        "shipments", "order_id", "warehouse_id", "carrier", "shipped_at",
+        "promised_delivery_date", "delivered_at",
+    )  # fmt: skip
+    found.update(totals.retail(as_read, items, returns, shipments, shipped_items))
+    del as_read
 
     line_key = ["order_id", "line_number"]
     gross = pc.multiply(items["unit_price_cents"], items["quantity"])
@@ -191,10 +199,6 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
          "shipped_quantity", "cogs_cents", "returned_quantity", "refund_cents"]
     )  # fmt: skip
 
-    shipments = current(
-        "shipments", "order_id", "warehouse_id", "carrier", "shipped_at",
-        "promised_delivery_date", "delivered_at",
-    )  # fmt: skip
     ordered = _sum_by(items, ["order_id"], "quantity", "ordered_units")
     fulfilment = orders.join(ordered, keys="order_id", join_type="inner").join(
         _sum_by(shipped_items, ["order_id"], "quantity", "shipped_units"), keys="order_id"
@@ -280,6 +284,7 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
         "inventory_movements", "warehouse_id", "product_id", "movement_type", "quantity",
         "occurred_at",
     )  # fmt: skip
+    found["stock_units_moved"] = totals.total(moves["quantity"])
     yield (
         "movement_attribution",
         "fct_inventory_movement",
@@ -299,6 +304,7 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
     del moves
 
     stock = current("inventory_snapshots", "on_hand")
+    found["stockout_days"] = totals.total(pc.equal(stock["on_hand"], 0))
     midnight = stock["snapshot_date"].cast(pa.int32()).cast(pa.int64())
     stock_key = ["snapshot_date", "warehouse_id", "product_id"]
     end_of_day = pc.multiply(pc.add(midnight, 1), _DAY)
@@ -316,11 +322,15 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
 
     del stock
 
-    yield from _purchasing(data, deliveries, warehouses, versions)
+    yield from _purchasing(data, deliveries, warehouses, versions, found)
 
 
 def _purchasing(
-    data: Path, deliveries: list[str], warehouses: pa.Table, versions: pa.Table
+    data: Path,
+    deliveries: list[str],
+    warehouses: pa.Table,
+    versions: pa.Table,
+    found: dict[str, int],
 ) -> Iterator[Expected]:
     suppliers, places = (
         latest(data, deliveries, entity, (name,)).select([key_column, name])
@@ -334,7 +344,7 @@ def _purchasing(
         rows = rows.join(suppliers, keys="supplier_id", join_type="inner")
         return rows.join(places, keys="warehouse_id", join_type="inner")
 
-    for lines, items in purchasing(data, deliveries, warehouses):
+    for lines, items in purchasing(data, deliveries, warehouses, found):
         lines = lines.append_column("at", _seconds(lines["ordered_at"]))
         lines = _priced(lines, versions, same_instant_applies=True)
         lines = lines.rename_columns(
@@ -391,9 +401,9 @@ def _purchasing(
              "product_id", "ordered_date", "original_expected_date", "dispatched_date",
              "received_date", "quantity", "header_names_other_order"]
         )  # fmt: skip
-        found = named(exceptions(lines, receipts, as_of))
+        listed = named(exceptions(lines, receipts, as_of))
         found_key = ("exception", *LINE_KEY)
-        yield "exception_attribution", "mart_purchasing_exceptions", found_key, found
+        yield "exception_attribution", "mart_purchasing_exceptions", found_key, listed
 
 
 def _product_names(versions: pa.Table) -> pa.Table:
@@ -425,7 +435,13 @@ def _product_versions(data: Path, deliveries: list[str]) -> pa.Table:
     return versions.append_column("product_key", pa.array(keys, pa.string()))
 
 
-def _copy_in(conn: psycopg.Connection, rows: pa.Table, into: str) -> None:
+class Stopped(Exception):
+    """The caller no longer wants the recomputation."""
+
+
+def _copy_in(
+    conn: psycopg.Connection, rows: pa.Table, into: str, stopped: Callable[[], bool]
+) -> None:
     """Put recomputed rows in a temporary table, a batch at a time."""
     columns = ", ".join(f"{f.name} {_SQL_TYPES[f.type]}" for f in rows.schema)
     conn.execute(f"DROP TABLE IF EXISTS pg_temp.{into}".encode())
@@ -435,6 +451,8 @@ def _copy_in(conn: psycopg.Connection, rows: pa.Table, into: str) -> None:
     options = pacsv.WriteOptions(include_header=False)
     with conn.cursor() as cursor, cursor.copy(statement) as copy:
         for batch in rows.to_batches(max_chunksize=_BATCH):
+            if stopped():
+                raise Stopped  # leaving the copy block tells the server to abandon it
             buffer = io.BytesIO()
             pacsv.write_csv(batch, buffer, write_options=options)
             copy.write(buffer.getvalue())
@@ -493,12 +511,21 @@ def _compare(
 Staged = tuple[str, str, tuple[str, ...], list[str], str]  # check, table, key, columns, temp table
 
 
-def stage(conn: psycopg.Connection, data: Path, deliveries: list[str]) -> list[Staged]:
-    """Recompute every fact from the files into temporary tables. Reads nothing from a build."""
+def stage(
+    conn: psycopg.Connection,
+    data: Path,
+    deliveries: list[str],
+    found: dict[str, int],
+    stopped: Callable[[], bool],
+) -> list[Staged]:
+    """Recompute every fact from the files into temporary tables, and the file totals into `found`.
+
+    Reads nothing from a build.
+    """
     staged = []
-    for check, table, key, rows in _expected(data, deliveries):
+    for check, table, key, rows in _expected(data, deliveries, found):
         recomputed = f"recomputed_{check}"
-        _copy_in(conn, rows, recomputed)
+        _copy_in(conn, rows, recomputed, stopped)
         staged.append((check, table, key, rows.column_names, recomputed))
     return staged
 

@@ -6,13 +6,15 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
 import pytest
 
-from dataflowfoundry import cli
+from dataflowfoundry import attribution, cli
 from dataflowfoundry import transform as module
+from dataflowfoundry.attribution import Stopped
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.db import connect
 from dataflowfoundry.load import LOAD_LOCK
@@ -234,13 +236,18 @@ def test_a_check_that_cannot_finish_publishes_nothing(built_scenario, monkeypatc
     assert published() == before
 
 
-def test_a_failed_build_waits_for_the_recomputation_before_giving_up(built_scenario, monkeypatch):
+def test_a_failed_build_stops_the_recomputation_and_waits_for_it(built_scenario, monkeypatch):
     """The thread must not outlive the call that started it, or the load lock that covers it."""
-    finished, recompute = [], module.prepare
+    ended, recompute = [], module.prepare
 
     def slow(*args):
-        time.sleep(3)
-        finished.append(recompute(*args))
+        time.sleep(3)  # the build has failed by now
+        try:
+            recompute(*args)
+        except Stopped:
+            ended.append("stopped")
+            raise
+        ended.append("finished")
 
     def broken(*args):
         raise TransformError("dbt failed")
@@ -250,7 +257,113 @@ def test_a_failed_build_waits_for_the_recomputation_before_giving_up(built_scena
     with pytest.raises(TransformError, match="dbt failed"):
         transform(built_scenario / "data")
 
-    assert len(finished) == 1
+    assert ended == ["stopped"]
+    assert left_behind() == []
+
+
+def test_an_interrupt_after_the_build_stops_the_recomputation_mid_copy(built_scenario, monkeypatch):
+    """Ctrl-C while waiting for it once dbt is done, with rows already flowing to the server."""
+    before = published()
+    add_an_order(built_scenario)
+    copying, ended, recompute = threading.Event(), [], module.prepare
+    copy_in = attribution._copy_in
+
+    def held(conn, rows_to_copy, into, stopped):
+        batches = []
+
+        def stopped_after_the_first_batch():
+            if batches:
+                copying.set()
+                wait_for(stopped, 120)
+            batches.append(1)
+            return stopped()
+
+        copy_in(conn, rows_to_copy, into, stopped_after_the_first_batch)
+
+    def watched(*args):
+        try:
+            return recompute(*args)
+        except Stopped:
+            ended.append("stopped")
+            raise
+
+    def interrupted(timeout=None):
+        assert copying.wait(30)
+        raise KeyboardInterrupt
+
+    class InterruptedWait(ThreadPoolExecutor):
+        def submit(self, *args):
+            future = super().submit(*args)
+            future.result = interrupted
+            return future
+
+    monkeypatch.setattr(attribution, "_BATCH", 1)
+    monkeypatch.setattr(attribution, "_copy_in", held)
+    monkeypatch.setattr(module, "prepare", watched)
+    monkeypatch.setattr(module, "ThreadPoolExecutor", InterruptedWait)
+    with pytest.raises(KeyboardInterrupt):
+        transform(built_scenario / "data")
+
+    assert ended == ["stopped"]
+    assert left_behind() == []
+    assert published() == before
+
+
+def left_behind():
+    """Sessions of the transform role, advisory locks and worker threads that should be gone."""
+    with connect(db_settings("migrator")) as conn:
+        user = db_settings("transform").user
+        found = lambda: conn.execute(  # noqa: E731
+            "SELECT (SELECT count(*) FROM pg_stat_activity WHERE usename = %s),"
+            " (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory')",
+            (user,),
+        ).fetchone()
+        wait_for(lambda: found() == (0, 0), 30)  # the server ends a session just after the client
+    return [t.name for t in threading.enumerate() if t.name.startswith("ThreadPoolExecutor")]
+
+
+@pytest.mark.parametrize("failing", ["_prepare_candidates", "_dbt", "compare", "_publish"])
+def test_a_failure_at_any_stage_leaves_nothing_running_or_changed(
+    built_scenario, monkeypatch, failing
+):
+    before = published()
+    add_an_order(built_scenario)
+
+    def broken(*args, **options):
+        raise TransformError(f"{failing} failed")
+
+    monkeypatch.setattr(module, failing, broken)
+    with pytest.raises(TransformError, match=failing):
+        transform(built_scenario / "data")
+
+    assert left_behind() == []
+    assert published() == before
+
+
+def test_a_failed_build_cancels_a_statement_the_recomputation_is_waiting_on(
+    built_scenario, monkeypatch
+):
+    before = published()
+    add_an_order(built_scenario)
+    sleeping = "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep%'"
+
+    def stuck(conn, data, stopped):
+        conn.execute("SELECT pg_sleep(600)")
+
+    def broken(*args):  # only the same role may read another session's statement
+        with connect(db_settings("transform"), autocommit=True) as conn:
+            wait_for(lambda: conn.execute(sleeping).fetchone() == (1,), 30)
+        raise TransformError("dbt failed")
+
+    monkeypatch.setattr(module, "prepare", stuck)
+    monkeypatch.setattr(module, "_dbt", broken)
+    started = time.monotonic()
+    with pytest.raises(TransformError, match="dbt failed"):
+        transform(built_scenario / "data")
+
+    assert time.monotonic() - started < 60
+    assert left_behind() == []
+    assert published() == before
 
 
 def test_a_standalone_check_waits_for_a_load_or_build_to_finish(built_scenario):

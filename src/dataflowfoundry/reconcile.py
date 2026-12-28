@@ -6,71 +6,17 @@ Totals can agree while figures sit in the wrong place, so `attribution` also com
 row by its key.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import psycopg
-import pyarrow as pa
-import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from dataflowfoundry import attribution
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.db import connect
-from dataflowfoundry.versions import latest
-
-
-def _total(values: Any) -> int:
-    return int(pc.sum(values).as_py() or 0)
-
-
-def _from_files(data: Path, deliveries: list[str]) -> dict[str, int]:
-    def current(entity: str, *columns: str) -> pa.Table:
-        return latest(data, deliveries, entity, columns)
-
-    orders = current("orders", "status")
-    cancelled = orders.filter(pc.equal(orders["status"], "cancelled"))["order_id"]
-    items = current("order_items", "quantity", "unit_price_cents", "discount_amount_cents")
-    sold = items.filter(pc.invert(pc.is_in(items["order_id"], value_set=cancelled)))
-    # An order with no accepted line has nothing to show in the warehouse.
-    with_lines = pc.is_in(orders["order_id"], value_set=items["order_id"].combine_chunks())
-    live = pc.not_equal(orders["status"], "cancelled")
-    gross = pc.multiply(sold["unit_price_cents"].cast(pa.int64()), sold["quantity"])
-    returns = current("returns", "refund_amount_cents", "quantity")
-    shipments = current("shipments", "delivered_at", "promised_delivery_date")
-    delivered_on = shipments["delivered_at"].cast(pa.date32())
-    late = pc.greater(delivered_on, shipments["promised_delivery_date"])
-    refunded = _total(returns["refund_amount_cents"])
-    returned = _total(returns["quantity"])
-    shipped = _total(current("shipment_items", "quantity")["quantity"])
-    ordered = current("purchase_order_lines", "ordered_quantity")
-    inbound = current("inbound_shipments", "received_at")
-    confirmed = inbound.filter(pc.is_valid(inbound["received_at"]))["inbound_id"]
-    arrived = current("inbound_shipment_items", "quantity")
-    arrived = arrived.filter(pc.is_in(arrived["inbound_id"], value_set=confirmed.combine_chunks()))
-    received = _total(arrived["quantity"])
-    return {
-        "orders": _total(pc.and_(with_lines, live)),
-        "units_ordered": _total(sold["quantity"]),
-        "net_sales_cents": _total(pc.subtract(gross, sold["discount_amount_cents"])),
-        "refund_cents": refunded,
-        "returned_units": returned,
-        "shipped_units": shipped,
-        "late_shipments": _total(late),
-        "stockout_days": _total(pc.equal(current("inventory_snapshots", "on_hand")["on_hand"], 0)),
-        "stock_units_moved": _total(current("inventory_movements", "quantity")["quantity"]),
-        # The same returns and shipments again, as attributed to order lines and orders. A record
-        # left behind on the order it moved away from shows here and nowhere above.
-        "line_refund_cents": refunded,
-        "line_returned_units": returned,
-        "line_shipped_units": shipped,
-        "order_shipped_units": shipped,
-        "po_units_ordered": _total(ordered["ordered_quantity"]),
-        "po_units_received": received,
-        "receiving_mart_units": received,
-    }
-
 
 _WAREHOUSE = {
     "orders": "SELECT count(DISTINCT order_id) FROM marts.fct_order_line WHERE NOT is_cancelled",
@@ -101,16 +47,23 @@ class FromFiles:
     facts: list[attribution.Staged]  # temporary tables on the connection that prepared them
 
 
-def prepare(conn: psycopg.Connection, data: Path) -> FromFiles:
-    """Recompute from the files. The caller holds the load lock, so the deliveries are settled."""
+def prepare(
+    conn: psycopg.Connection, data: Path, stopped: Callable[[], bool] = lambda: False
+) -> FromFiles:
+    """Recompute from the files. The caller holds the load lock, so the deliveries are settled.
+
+    Once `stopped` answers true, gives up at the next batch with `attribution.Stopped`.
+    """
     deliveries = [
         row[0]
         for row in conn.execute(
             "SELECT delivery_id FROM ops.delivery WHERE state = 'loaded' ORDER BY load_seq"
         )
     ]
-    facts = attribution.stage(conn, data, deliveries)
-    totals = _from_files(data, deliveries)
+    found: dict[str, int] = {}
+    facts = attribution.stage(conn, data, deliveries, found, stopped)
+    # Every total with a warehouse query must have been computed: a missing one is an error here.
+    totals = {name: found[name] for name in _WAREHOUSE}
     # A lost or altered file can hide behind later versions of the same records, so count rows too.
     totals["validated_rows"] = sum(
         pq.read_metadata(path).num_rows
