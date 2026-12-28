@@ -77,7 +77,8 @@ Each publication is recorded in `ops.publication` in the transaction that makes 
 release records them, so after an upgrade or a return from an earlier release the status is behind
 what readers see until the next `transform`. `mart_data_history` gives each delivery's first
 attempt, processing and publication times, `mart_data_status` the last publication and what is still
-waiting, and `mart_data_sources` how far each source file is behind the newest delivery. Refused
+waiting, and `mart_data_sources` how far each source file is behind the newest delivery. The states
+they report are defined in [data quality](data-quality.md#what-operators-are-told). Refused
 deliveries have no row counts; their quarantined records are in the lake. The source's own write time
 is not known. Deliveries published before this record existed show the first
 publication made after the upgrade.
