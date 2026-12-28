@@ -258,12 +258,7 @@ def test_a_failed_build_stops_the_recomputation_and_waits_for_it(built_scenario,
         transform(built_scenario / "data")
 
     assert ended == ["stopped"]
-    with connect(db_settings("transform")) as conn:  # nothing of it is left running
-        busy = conn.execute(
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-            " AND pid <> pg_backend_pid() AND state <> 'idle' AND usename = current_user"
-        ).fetchone()
-    assert busy == (0,)
+    assert left_behind() == []
 
 
 def test_an_interrupt_after_the_build_stops_the_recomputation_mid_copy(built_scenario, monkeypatch):
@@ -309,6 +304,38 @@ def test_an_interrupt_after_the_build_stops_the_recomputation_mid_copy(built_sce
         transform(built_scenario / "data")
 
     assert ended == ["stopped"]
+    assert left_behind() == []
+    assert published() == before
+
+
+def left_behind():
+    """Sessions of the transform role, advisory locks and worker threads that should be gone."""
+    with connect(db_settings("migrator")) as conn:
+        user = db_settings("transform").user
+        found = lambda: conn.execute(  # noqa: E731
+            "SELECT (SELECT count(*) FROM pg_stat_activity WHERE usename = %s),"
+            " (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory')",
+            (user,),
+        ).fetchone()
+        wait_for(lambda: found() == (0, 0), 30)  # the server ends a session just after the client
+    return [t.name for t in threading.enumerate() if t.name.startswith("ThreadPoolExecutor")]
+
+
+@pytest.mark.parametrize("failing", ["_prepare_candidates", "_dbt", "compare", "_publish"])
+def test_a_failure_at_any_stage_leaves_nothing_running_or_changed(
+    built_scenario, monkeypatch, failing
+):
+    before = published()
+    add_an_order(built_scenario)
+
+    def broken(*args, **options):
+        raise TransformError(f"{failing} failed")
+
+    monkeypatch.setattr(module, failing, broken)
+    with pytest.raises(TransformError, match=failing):
+        transform(built_scenario / "data")
+
+    assert left_behind() == []
     assert published() == before
 
 
