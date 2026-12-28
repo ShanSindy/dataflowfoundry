@@ -32,16 +32,18 @@ Superset (http://127.0.0.1:8188). Both use the user `admin`; passwords are in
 | Back up or restore | [recovery.md](recovery.md) |
 
 Services are not restarted automatically, neither after a crash nor when Docker starts, so starting
-Docker for another project does not start these. After a crash or a reboot, run
-`docker compose up -d` again. Set `DFF_RESTART=unless-stopped` to have them restart by themselves.
-`on-failure` is not a middle way: Docker also resumes, at its own start, every such container that
-exited with an error, including ones you stopped, while the database stays down.
+Docker for another project does not start these. After a crash or a reboot, run the start command
+above again. Set `DFF_RESTART=unless-stopped` to have them restart by themselves. `on-failure` is not
+a middle way: Docker also resumes, at its own start, every such container that exited with an error,
+including ones you stopped, while the database stays down.
 
 Containers created by an earlier release keep the old `unless-stopped` policy until recreated, which
-`docker compose up -d` does (the data volumes are kept). To stop them coming back without recreating
-them, find the project's folder with `docker compose ls` and either run `docker compose stop` there
-(with that policy, stopped containers stay stopped) or `docker update --restart no <names>`, with the
-names from `docker ps -a`.
+the start command does (the data volumes are kept). To stop them coming back without recreating them,
+find the project's folder with `docker compose ls -a` and either run
+`docker compose --profile orchestration --profile bi stop` there (with that policy, stopped
+containers stay stopped) or `docker update --restart no <names>`, with the names from
+`docker ps -a`. Name the profiles: `superset`, `gateway` and the Airflow services belong to them, and
+a command without them can leave those out.
 
 ### Pipeline steps without Airflow
 
