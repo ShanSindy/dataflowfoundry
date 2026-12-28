@@ -177,6 +177,11 @@ built, five times. Medians, with the range of times:
 | Database CPU time | 20 s | 21 s | 31 s | 31 s | 27 s |
 | First build, one run | 19.2 s | 19.9 s | 45.4 s | 41.3 s | 22.5 s |
 
+Database peak memory varies widely between runs: 1,078 to 1,533 MB on integrated `main` and 1,093
+to 1,486 MB with this change, so the difference in medians is weaker evidence than it looks. With
+purchasing data the median was 1,398 MB (1,257 to 1,766). Run repeatedly without restarting the
+database, the container reaches its 2 GB limit, both on `main` and with this change.
+
 `0aa305f` published without checking. Its build plus a separate `reconcile` took 18.2 s and 698 MB.
 "Largest pipeline process" is the highest resident memory of any one process. The container peaks are
 the kernel's figure for the whole container, file cache included. The increment is one day of 8,295
@@ -192,9 +197,10 @@ The figures quoted elsewhere come from these configurations:
 | 33.8 s (below) | this change | version 2 | with purchasing data |
 | not measured | `35a0e0d` | version 2 | with purchasing data |
 
-So there is no before-and-after figure for this change on data with purchasing.
+So the five-run method has no before-and-after figure for this change on data with purchasing. The
+single-run figures under "On the smaller profiles" below use version 2 data.
 
-**What the time was.** Profiling `main` showed that publication itself takes 0.05 s. Reconciliation
+**What the time was.** Single profiling runs of `main`, whose raw output was not kept, showed that publication itself takes 0.05 s. Reconciliation
 took 20 s after a 12 s build: 9 s matching rows in the database, 4.5 s recomputing facts, 3 s
 recomputing totals and 3 s copying. The row-by-row check is not the whole regression: the first gate,
 which had none, already took 28 s here (its publication copied every row, 9 s of that).
@@ -214,7 +220,7 @@ than one after another, and the comparison may use 256 MB of `work_mem` for each
 operations up to twice that). Its peak memory is higher; how much of the rise is due to each was not
 measured. The build and the recomputation compete for
 CPU: dbt's part went from 12 to 16 s.
-With all facts held at once, the `extended` database grew by about 370 MB while the check ran, on
+With all facts held at once, the `extended` database (in a single check, not kept) grew by about 370 MB while the check ran, on
 top of the candidate copies; a full disk was not tested. A failed or interrupted build now waits for
 the recomputation to finish, holding the load lock, before the command returns (up to about a quarter
 of a minute on `extended`), and a recomputation that fails is reported only once dbt is done. The
@@ -225,17 +231,23 @@ On the smaller profiles (one run each, `benchmark.py`, version 2 data) increment
 5.6 to 5.0 s (`small`) and 12.5 to 8.4 s (`standard`), and the build's largest process from 145 to
 144 MB and 436 to 216 MB.
 
-**The targets.** Memory is below the 688 MB of the first gate. Time is not: 26 s against its 16.7 s as
-measured then, and 28 s as measured now. The recomputation is now what the build waits for.
+**The targets.** Memory is below the 688 MB of the first gate. The time target of 16.7 s is not met:
+this change takes 26 s. (16.7 s was the first gate as measured earlier; in this comparison the same
+commit took 28 s.) The recomputation is now what the build waits for.
 
-Tried and not adopted, incremental build in seconds (three runs):
+Tried and not adopted, incremental build in seconds. Medians of three runs, except "this change" on
+2 CPUs, which is the five-run figure above. Version 1 data:
 
 | | 2 CPUs | 4 CPUs (`DFF_CPUS=4`) |
 |---|---|---|
 | This change | 26.2 | 23.9 |
 | Totals also computed on a second thread | 28.3, up to 760 MB | 16.8, ranging 15.5 to 22.0, 656 MB |
 
-More CPUs need no code change. The second thread is no help at the default two and costs memory.
+With purchasing data (version 2) the result differs: on 2 CPUs the second thread took 27.7 s against
+33.8 s, using up to 811 MB, and on 4 CPUs 23.7 s against 26.0 s. It was not adopted because it raises
+pipeline memory past the target, and on version 1 data at 2 CPUs it was slower.
+
+More CPUs need no code change.
 Going much further would mean checking only the keys a build touched, with the full comparison run
 periodically. That would let a misplaced row outside those keys reach dashboards until the next full
 run, so it was not done.
