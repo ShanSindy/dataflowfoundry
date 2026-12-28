@@ -81,7 +81,11 @@ throwaway projects:
 | Upgrade again | Published and reconciled |
 | Pre-upgrade backup restored with the earlier release | Identical to the state backed up |
 
-The Superset step of the rollback was read from the provisioning code, not run.
+The Superset step was rehearsed on 2026-12-28 with the `fixture` profile in a throwaway project, from
+this release back to the one before purchasing and forward again. Deleting only the dashboard left
+charts and datasets pointing at dropped tables, so the step now removes them; after it every remaining
+chart returned data, and upgrading again restored all six dashboards. The deletions were made through
+Superset's API, not by clicking through its interface.
 
 Not included: secrets (the restore uses those on the machine), Airflow run history, and Superset
 state, which is recreated from code. Backups are not encrypted and not scheduled, and keeping them

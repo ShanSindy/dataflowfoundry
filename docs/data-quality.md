@@ -75,7 +75,9 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
      `dim_supplier`, `fct_purchase_order_line`, `fct_receipt_line`, `mart_supplier_performance`,
      `mart_outstanding_purchase_orders`, `mart_receiving_daily`, `mart_purchasing_exceptions`, and the
      views `mart_data_history`, `mart_data_status` and `mart_data_sources`.
-  5. Delete the Supplier performance dashboard in Superset; the earlier release does not remove it.
+  5. In Superset, delete the Supplier performance dashboard, then the charts and then the datasets
+     that point at the tables and views dropped in step 4. The earlier release removes none of them,
+     and deleting the dashboard alone leaves them behind.
 
   Upgrading again works the same way as the first time, including the note about unknown orders:
   orders raised while on version 1 are not in the database.

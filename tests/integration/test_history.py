@@ -2,10 +2,10 @@
 
 import pytest
 
+from dataflowfoundry import transform as module
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.load import process_delivery
 from dataflowfoundry.transform import TransformError, transform
-from dataflowfoundry import transform as module
 
 from .deliveries import write_delivery
 from .test_publication import add_an_order
