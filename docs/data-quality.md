@@ -73,7 +73,8 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
      deliveries, ignoring the purchasing tables in `staging`.
   4. Drop the purchasing tables left in `marts`, which otherwise stay readable with old figures:
      `dim_supplier`, `fct_purchase_order_line`, `fct_receipt_line`, `mart_supplier_performance`,
-     `mart_outstanding_purchase_orders`, `mart_receiving_daily`, `mart_purchasing_exceptions`.
+     `mart_outstanding_purchase_orders`, `mart_receiving_daily`, `mart_purchasing_exceptions`, and the
+     views `mart_data_history`, `mart_data_status` and `mart_data_sources`.
   5. Delete the Supplier performance dashboard in Superset; the earlier release does not remove it.
 
   Upgrading again works the same way as the first time, including the note about unknown orders:

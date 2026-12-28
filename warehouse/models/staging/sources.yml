@@ -28,3 +28,4 @@ sources:
       - { name: run }
       - { name: rejection }
       - { name: step }
+      - { name: publication }

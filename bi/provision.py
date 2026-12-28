@@ -26,6 +26,9 @@ DATE_COLUMN = {
     "mart_data_steps": "started_at",
     "mart_data_rejections": None,
     "mart_data_freshness": None,
+    "mart_data_status": None,
+    "mart_data_history": "business_date",
+    "mart_data_sources": "last_business_date",
 }
 
 
