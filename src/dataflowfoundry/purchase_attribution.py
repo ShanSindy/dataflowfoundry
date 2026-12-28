@@ -278,9 +278,7 @@ def exceptions(lines: pa.Table, receipts: pa.Table, as_of: date | None) -> pa.Ta
     over = pc.and_(pc.greater(lines["over_quantity"], 0), pc.invert(cancelled))
     listed("over_received", lines, over, "last_received_date", "over_quantity")
     unwanted = pc.and_(cancelled, pc.greater(lines["received_quantity"], 0))
-    listed(
-        "received_on_cancelled_line", lines, unwanted, "last_received_date", "received_quantity"
-    )
+    listed("received_on_cancelled_line", lines, unwanted, "last_received_date", "received_quantity")
     short = pc.greater(lines["short_quantity"], 0)
     listed("closed_short", lines, short, "original_expected_date", "short_quantity")
     overdue = pc.and_(

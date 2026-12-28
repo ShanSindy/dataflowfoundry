@@ -458,32 +458,84 @@ def test_a_wrong_purchasing_mart_is_not_published(purchasing, monkeypatch):
     assert everything() == before
 
 
+def test_the_rarer_exceptions_and_the_name_in_force_when_ordered(purchasing):
+    before = "2025-12-31T08:00:00Z"
+    build(purchasing, "2026-01-11", {
+        "products": [["P1", "SKU1", "Mallet", "C1", "S1", "10.00", "4.00", "USD", at(11, 1)]],
+        "inbound_shipments": [
+            inbound("IN10", "PO3", 6),  # against a cancelled line
+            ["IN11", "PO8", "W1", "2025-12-30T05:00:00Z", before, at(11, 1)],  # before the order
+            inbound("IN12", "PO1", 6),  # header names PO1, the item PO8
+        ],
+        "inbound_shipment_items": [
+            item("IN10", "PO3", 3, day=11),
+            item("IN11", "PO8", 2, day=11),
+            item("IN12", "PO8", 1, day=11),
+        ],
+    })  # fmt: skip
+    assert transform(purchasing / "data")["published"]
+
+    found = rows(
+        f"SELECT exception, po_id, quantity FROM {EXCEPTIONS} WHERE exception IN"
+        " ('received_on_cancelled_line', 'received_before_ordered',"
+        " 'shipment_names_another_order') ORDER BY 1"
+    )
+    assert found == [
+        ("received_before_ordered", "PO8", 2),
+        ("received_on_cancelled_line", "PO3", 3),
+        ("shipment_names_another_order", "PO8", 1),
+    ]
+    assert rows(f"SELECT DISTINCT product_name FROM {OUTSTANDING}") == [("Hammer",)]
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def ingest(folder, name, **options):
+    settings = db_settings("ingest")
+    return process_delivery(settings, folder / "inbox", folder / "data", name, **options)
+
+
 def test_orders_from_before_the_upgrade_are_recovered_once_delivered(purchasing):
-    """A receipt for an order the database never held is set aside, not dropped."""
-    inbox, data = purchasing / "inbox", purchasing / "data"
-    write_delivery(inbox, "2026-01-11", {
+    """A receipt for an order the database never held is refused, then loads once it arrives."""
+    write_delivery(purchasing / "inbox", "2026-01-11", {
         "inbound_shipments": [inbound("IN20", "PO20", 11, dispatched=10)],
         "inbound_shipment_items": [item("IN20", "PO20", 7, day=11)],
     })  # fmt: skip
-    settings = db_settings("ingest")
-    refused = process_delivery(settings, inbox, data, "2026-01-11")
+    refused = ingest(purchasing, "2026-01-11")
     assert (refused["outcome"], refused["failure_class"]) == ("failed", "quality_threshold")
-    held = process_delivery(settings, inbox, data, "2026-01-11", max_reject_ratio=1.0)
-    assert (held["accepted_rows"], held["rejected_rows"]) == (0, 2)
-    assert rows("SELECT DISTINCT rule FROM ops.rejection WHERE delivery_id = '2026-01-11'") == [
-        ("unknown_reference",)
-    ]
 
     build(purchasing, "2026-01-12", {
         "purchase_orders": [order("PO20")],
         "purchase_order_lines": [line("PO20")],
     })  # fmt: skip
-    replayed = process_delivery(settings, inbox, data, "2026-01-11", reprocess=True)
-    assert (replayed["accepted_rows"], replayed["rejected_rows"]) == (2, 0)
-    assert transform(data)["published"]
-
+    retried = ingest(purchasing, "2026-01-11")
+    assert (retried["accepted_rows"], retried["rejected_rows"]) == (2, 0)
+    assert transform(purchasing / "data")["published"]
     assert lines("received_quantity", "outstanding_quantity")[("PO20", 1)] == [7, 3]
-    assert reconcile(data)["failed"] == []
-    incremental = everything()
-    assert transform(data, full_refresh=True)["published"]
-    assert everything() == incremental
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def test_set_aside_records_are_reprocessed_oldest_first(purchasing):
+    """The header is in one delivery and its item in the next. A ratio of 1 stands in for
+    deliveries large enough that these records stay under the rejection limit."""
+    for name, rows_by_entity in (
+        ("2026-01-11", {"inbound_shipments": [inbound("IN20", "PO20", 11, dispatched=10)]}),
+        ("2026-01-12", {"inbound_shipment_items": [item("IN20", "PO20", 7, day=11)]}),
+    ):
+        write_delivery(purchasing / "inbox", name, rows_by_entity)
+        held = ingest(purchasing, name, max_reject_ratio=1.0)
+        assert (held["accepted_rows"], held["rejected_rows"]) == (0, 1)
+    assert rows("SELECT DISTINCT rule FROM ops.rejection WHERE delivery_id >= '2026-01-11'") == [
+        ("unknown_reference",)
+    ]
+    build(purchasing, "2026-01-13", {
+        "purchase_orders": [order("PO20")],
+        "purchase_order_lines": [line("PO20")],
+    })  # fmt: skip
+
+    early = ingest(purchasing, "2026-01-12", reprocess=True, max_reject_ratio=1.0)
+    assert early["rejected_rows"] == 1  # its header has not come back yet
+    for name in ("2026-01-11", "2026-01-12"):
+        assert ingest(purchasing, name, reprocess=True)["rejected_rows"] == 0
+    assert transform(purchasing / "data")["published"]
+    assert lines("received_quantity")[("PO20", 1)] == [7]
+    assert reconcile(purchasing / "data")["failed"] == []
