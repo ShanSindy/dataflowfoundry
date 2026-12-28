@@ -77,7 +77,7 @@ def mark_absent(conn: psycopg.Connection, present: Iterable[str]) -> None:
 
 def sweep(conn: psycopg.Connection, inbox: Path, names: list[str]) -> list[dict[str, str]]:
     """Check every folder, record what was found and return those that fail their manifest."""
-    loaded = dict(
+    loaded: dict[str, str] = dict(
         conn.execute(
             "SELECT delivery_id, content_sha256 FROM ops.delivery WHERE state = 'loaded'"
         ).fetchall()
@@ -87,7 +87,7 @@ def sweep(conn: psycopg.Connection, inbox: Path, names: list[str]) -> list[dict[
         observation = examine(inbox, name, loaded.get(name))
         record(conn, name, observation)
         if observation[0] in ("missing", "invalid"):
-            failed.append(_failure(name, observation))
+            failed.append(failure(name, observation))
     mark_absent(conn, names)
     return failed
 
@@ -104,6 +104,6 @@ def examine(inbox: Path, delivery_id: str, loaded_sha256: str | None = None) -> 
     return INTACT
 
 
-def _failure(delivery_id: str, observation: Observation) -> dict[str, str]:
+def failure(delivery_id: str, observation: Observation) -> dict[str, str]:
     _, failure_class, detail = observation
     return {"delivery_id": delivery_id, "failure_class": str(failure_class), "detail": str(detail)}

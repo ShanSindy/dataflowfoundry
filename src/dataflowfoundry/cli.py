@@ -34,11 +34,7 @@ def _check_source(args: argparse.Namespace) -> object:
         print("warning: source state could not be recorded", file=sys.stderr)
         names = pending_deliveries(args.inbox)
         found = [(name, sources.examine(args.inbox, name)) for name in names]
-        failed = [
-            {"delivery_id": name, "failure_class": kind, "detail": detail}
-            for name, (state, kind, detail) in found
-            if state != "intact"
-        ]
+        failed = [sources.failure(name, seen) for name, seen in found if seen[0] != "intact"]
     return {"deliveries": len(names), "failed": failed}
 
 
@@ -60,7 +56,8 @@ def _ingest(args: argparse.Namespace) -> object:
     settings = db_settings("ingest")
     if args.delivery:
         name = args.delivery.rstrip("/\\")  # as a shell completes a folder name
-        if name in ("", ".", "..") or "/" in name or "\\" in name:  # nothing is recorded under a path
+        # Nothing is recorded under a path.
+        if name in ("", ".", "..") or "/" in name or "\\" in name:
             raise ConfigError("--delivery takes a folder name, not a path")
         results = [
             process_delivery(settings, args.inbox, args.data, name, reprocess=args.reprocess)
