@@ -60,7 +60,7 @@ x-airflow: &airflow
   mem_limit: 2g
   cpus: ${DFF_CPUS:-2}
   pids_limit: 512
-  restart: unless-stopped
+  restart: ${DFF_RESTART:-no}
 
 x-superset: &superset
   build: { context: ., dockerfile: docker/superset/Dockerfile }
@@ -97,7 +97,7 @@ services:
       SERVER_WORKER_AMOUNT: "2"
     secrets: [db_superset_password, superset_secret_key]
     networks: [data, web]
-    restart: unless-stopped
+    restart: ${DFF_RESTART:-no}
     depends_on:
       superset-init: { condition: service_completed_successfully }
       gateway: { condition: service_started }
@@ -118,7 +118,7 @@ services:
     networks: [web, edge]
     mem_limit: 128m
     read_only: true
-    restart: unless-stopped
+    restart: ${DFF_RESTART:-no}
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8188), 3)"]
       interval: 10s
@@ -179,7 +179,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql
       - ./docker/db/init-roles.sh:/docker-entrypoint-initdb.d/init-roles.sh:ro
-    restart: unless-stopped
+    restart: ${DFF_RESTART:-no}
 
   testdb:
     <<: *postgres
