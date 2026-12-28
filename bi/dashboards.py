@@ -609,6 +609,7 @@ DASHBOARDS = [
                     "processed_at",
                     "published_at",
                     "publication_id",
+                    "publication_reconciled",
                     "last_run_id",
                 ],
                 [("Quarantined rows", "SUM(rejected_rows)", COUNT)],
@@ -662,6 +663,7 @@ COLUMN_LABELS = {
     "processed_at": "Processed",
     "published_at": "Published",
     "publication_id": "Publication",
+    "publication_reconciled": "Reconciled",
     "last_run_id": "Last run",
 }
 

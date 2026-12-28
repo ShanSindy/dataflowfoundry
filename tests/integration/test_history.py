@@ -79,10 +79,29 @@ def test_a_refused_delivery_and_each_source_are_reported(built_scenario):
     )
 
     assert refused["outcome"] == "failed"
-    assert history("2026-01-07", "state", "quality_status", "attempts", "published_at") == (
+    assert history("2026-01-07", "state", "quality_status", "attempts", "rejected_rows") == (
         "failed", "refused", 1, None,
     )  # fmt: skip
     assert status()[2] == 1
     behind = dict(rows("SELECT entity, days_behind FROM marts.mart_data_sources", role="bi"))
     assert behind["orders"] >= 0
     assert min(behind.values()) == 0
+
+
+def test_a_delivery_refused_before_it_was_recorded_still_shows(built_scenario):
+    folder = built_scenario / "inbox" / "2026-01-08"
+    folder.mkdir()
+    (folder / "manifest.json").write_text("not a manifest")
+    settings = db_settings("ingest")
+
+    refused = process_delivery(
+        settings, built_scenario / "inbox", built_scenario / "data", "2026-01-08"
+    )
+
+    assert refused["outcome"] == "failed"
+    state, quality, business_date, rejected, run = history(
+        "2026-01-08", "state", "quality_status", "business_date", "rejected_rows", "last_run_id"
+    )
+    assert (state, quality, business_date, rejected) == ("failed", "refused", None, None)
+    assert run is not None
+    assert status()[2] == 1

@@ -28,7 +28,7 @@ DATE_COLUMN = {
     "mart_data_freshness": None,
     "mart_data_status": None,
     "mart_data_history": "business_date",
-    "mart_data_sources": "last_business_date",
+    "mart_data_sources": None,  # a date range must not hide a stale source
 }
 
 

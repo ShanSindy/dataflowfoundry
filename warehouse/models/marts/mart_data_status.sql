@@ -13,8 +13,18 @@ select
         select count(*) from {{ source('ops', 'delivery') }}
         where state = 'loaded' and load_seq > coalesce(p.last_load_seq, 0)
     ) as deliveries_awaiting_publication,
-    (select count(*) from {{ source('ops', 'delivery') }} where state = 'failed')
-        as failed_deliveries,
+    (
+        select count(*) from (
+            select delivery_id from {{ source('ops', 'delivery') }} where state = 'failed'
+            union
+            -- Refused before it could be recorded as a delivery.
+            select r.delivery_id from {{ source('ops', 'run') }} as r
+            where r.outcome = 'failed' and not exists (
+                select from {{ source('ops', 'delivery') }} as d
+                where d.delivery_id = r.delivery_id
+            )
+        ) as refused
+    ) as failed_deliveries,
     (
         select coalesce(sum(rejected_rows), 0) from {{ source('ops', 'delivery') }}
         where state = 'loaded'

@@ -225,7 +225,9 @@ def _load(
         )
     conn.execute(
         "INSERT INTO ops.delivery (delivery_id, business_date, content_sha256, state, source_rows,"
-        " accepted_rows, rejected_rows, late_rows) VALUES (%s, %s, %s, 'loaded', %s, %s, %s, %s)",
+        " accepted_rows, rejected_rows, late_rows, updated_at)"
+        # not the column default: that is when the transaction began, before any wait for the lock
+        " VALUES (%s, %s, %s, 'loaded', %s, %s, %s, %s, clock_timestamp())",
         (delivery_id, delivery.business_date, delivery.content_sha256, source_rows,
          source_rows - rejected, rejected, out.late),
     )  # fmt: skip
