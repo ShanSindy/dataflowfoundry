@@ -56,7 +56,7 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
   delivery's rejection limit. Have the sender include every open order in its first version 2 delivery.
   Version 1 had no purchase orders, so this release cannot reconstruct them.
 - **Records set aside for a missing order:** they are listed in data quality and kept with the raw
-  copy. Once the sender delivers the order and its lines:
+  copy. Have the sender deliver the order and its lines in a delivery of their own, then:
   1. Load that delivery by name, `ingest --delivery <orders>`. Plain `ingest` stops at a refused
      delivery and never reaches a later folder.
   2. Then, oldest first, for each delivery that was refused or had records set aside: run
