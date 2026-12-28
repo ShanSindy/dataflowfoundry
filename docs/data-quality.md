@@ -5,7 +5,8 @@ Nothing from the delivery is loaded; the failure class is recorded in `ops.deliv
 
 | Class | Meaning |
 |---|---|
-| invalid_source | Folder name is not `YYYY-MM-DD[-suffix]`, folder absent, or a symbolic link |
+| not_found | Nothing in the inbox has this name, for example a mistyped one |
+| invalid_source | Folder name is not `YYYY-MM-DD[-suffix]`, or the folder or a file is a symbolic link |
 | manifest_error | Manifest missing, malformed, wrong contract version, or does not match the folder |
 | integrity_error | A file is missing, truncated, altered, over 1 GB, or its row count differs |
 | schema_error | CSV header differs from the contract, the file is not readable UTF-8, or a JSON line exceeds 65,536 characters |
@@ -73,8 +74,11 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
      deliveries, ignoring the purchasing tables in `staging`.
   4. Drop the purchasing tables left in `marts`, which otherwise stay readable with old figures:
      `dim_supplier`, `fct_purchase_order_line`, `fct_receipt_line`, `mart_supplier_performance`,
-     `mart_outstanding_purchase_orders`, `mart_receiving_daily`, `mart_purchasing_exceptions`.
-  5. Delete the Supplier performance dashboard in Superset; the earlier release does not remove it.
+     `mart_outstanding_purchase_orders`, `mart_receiving_daily`, `mart_purchasing_exceptions`, and the
+     views `mart_data_history`, `mart_data_status` and `mart_data_sources`.
+  5. In Superset, delete the Supplier performance dashboard, then the charts and then the datasets
+     that point at the tables and views dropped in step 4. The earlier release removes none of them,
+     and deleting the dashboard alone leaves them behind.
 
   Upgrading again works the same way as the first time, including the note about unknown orders:
   orders raised while on version 1 are not in the database.
@@ -83,6 +87,42 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
   purchasing tables do not exist yet; then run `migrate` and `transform --data <lake> --full-refresh`
   in that project. Raw copies of version 2 deliveries can only be reprocessed by this release or a
   later one.
+
+## What operators are told
+The data operations dashboard keeps what happened apart from how things are now.
+
+| Status of a delivery | Meaning |
+|---|---|
+| clean | Loaded with no quarantined rows, and the inbox folder was intact when last checked |
+| records quarantined | Loaded, some rows set aside, folder intact |
+| source missing, source invalid, source changed | Loaded, but the folder is now gone, fails its manifest, or differs from what was loaded. The loaded data and the raw copy are unaffected |
+| source not checked | Loaded before folders were recorded, and not looked at since |
+| refused | Not loaded, and nothing has resolved it |
+| refused, correction loaded | A `<date>-suffix` delivery for the same date loaded after the refusal. This is inferred from the name |
+| refused, folder removed | The folder is gone and nothing shows it was corrected. Still counted as unresolved |
+| waiting to load | Seen in the inbox and not yet tried, usually behind a folder that failed |
+| withdrawn before loading | Seen in the inbox, never tried, then removed |
+| name not found | Every attempt named something that does not exist. Not counted as a refusal |
+| unfinished attempt | An attempt started and recorded no outcome: still running, or its process died |
+
+A correction sent under a later date is not recognised, so its refusal stays listed. An inbox that
+is missing or empty shows every delivery's source as gone. Folders are looked at by `check-source`, the first task of a run, and by `ingest`. A folder changed
+between checks shows its last observed state until the next one; `source_checked_at` says when that
+was. Every change of state stays in `ops.source_state`, and every attempt in `ops.run`.
+
+A refused delivery can be sent again under the same name only if no raw copy was kept of it (a
+manifest, checksum or file problem) or its content is unchanged. Otherwise send a correction.
+
+| State of what dashboards show | Meaning |
+|---|---|
+| validated | The newest check of this publication against the files passed |
+| unchecked | Published without being held against the files |
+| failed validation | A later `reconcile` of this publication failed |
+| nothing published | No publication has been recorded |
+
+A `reconcile` run while loads are waiting to be published compares newer files with older figures, so
+it judges no publication. The last validated publication and the last build result (`published`,
+`held back` or `build error`) are shown beside the state. A build killed outright records no result.
 
 ## Corrections and late data
 A delivered folder is never edited and reloaded. A correction is a new delivery

@@ -18,6 +18,7 @@ import psycopg
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from dataflowfoundry import sources
 from dataflowfoundry.config import DbSettings
 from dataflowfoundry.contracts import BY_NAME, ENTITIES, Entity
 from dataflowfoundry.db import connect
@@ -225,7 +226,9 @@ def _load(
         )
     conn.execute(
         "INSERT INTO ops.delivery (delivery_id, business_date, content_sha256, state, source_rows,"
-        " accepted_rows, rejected_rows, late_rows) VALUES (%s, %s, %s, 'loaded', %s, %s, %s, %s)",
+        " accepted_rows, rejected_rows, late_rows, updated_at)"
+        # not the column default: that is when the transaction began, before any wait for the lock
+        " VALUES (%s, %s, %s, 'loaded', %s, %s, %s, %s, clock_timestamp())",
         (delivery_id, delivery.business_date, delivery.content_sha256, source_rows,
          source_rows - rejected, rejected, out.late),
     )  # fmt: skip
@@ -280,9 +283,11 @@ def process_delivery(
         ).fetchone()
         assert run_id is not None  # noqa: S101
         summary: dict[str, Any] = {"delivery_id": delivery_id}
+        seen: sources.Observation | None = None  # of the inbox folder, not of the raw copy
         try:
             folder = raw_root / delivery_id if reprocess else None
             delivery = read_delivery(inbox, delivery_id, folder=folder)
+            seen = None if reprocess else sources.INTACT
             with conn.transaction():
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOAD_LOCK,))
                 known = conn.execute(
@@ -290,6 +295,7 @@ def process_delivery(
                     (delivery_id,),
                 ).fetchone()
                 if known and known[1] == "loaded" and known[0] != delivery.content_sha256:
+                    seen = None if reprocess else ("changed", "conflict", "differs from the load")
                     raise DeliveryError(
                         "conflict",
                         "this delivery was loaded with different content; "
@@ -314,7 +320,11 @@ def process_delivery(
                 # The server's message can quote row values, so only its code is kept.
                 error = DeliveryError("database_error", f"SQLSTATE {caught.sqlstate or 'none'}")
             _record_failure(conn, delivery_id, delivery, error)
+            if delivery is None and not reprocess:  # the inbox folder itself could not be read
+                seen = sources.from_error(error)
             summary.update(outcome="failed", failure_class=error.failure_class, detail=error.detail)
+        if seen:
+            sources.record(conn, delivery_id, seen)
         if summary["outcome"] == "already_loaded":
             # Nothing happened. Keeping a row per delivery per daily run would grow without limit.
             conn.execute("DELETE FROM ops.run WHERE run_id = %s", (run_id[0],))
@@ -336,7 +346,12 @@ def process_inbox(
 ) -> list[dict[str, Any]]:
     """Load deliveries in date order. Later ones depend on earlier ones, so stop at a failure."""
     results = []
-    for delivery_id in pending_deliveries(inbox):
+    with connect(settings, autocommit=True) as conn:
+        if not inbox.is_dir():  # every source is unavailable, and listing it below fails the run
+            sources.mark_absent(conn, [])
+        pending = pending_deliveries(inbox)
+        sources.mark_absent(conn, pending)
+    for delivery_id in pending:
         if through and delivery_id[:10] > through:
             continue
         results.append(process_delivery(settings, inbox, data_root, delivery_id))

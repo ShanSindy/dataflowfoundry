@@ -23,7 +23,10 @@ CHARTS = [(d["slug"], c) for d in DASHBOARDS for c in d["charts"]]
 def warehouse(migrated, tmp_path_factory):
     root = tmp_path_factory.mktemp("bi")
     with connect(db_settings("migrator")) as conn:
-        conn.execute("TRUNCATE ops.delivery, ops.delivery_file, ops.rejection, ops.run, ops.step")
+        conn.execute(
+            "TRUNCATE ops.delivery, ops.delivery_file, ops.rejection,"
+            " ops.run, ops.step, ops.publication, ops.source_state"
+        )
         tables = conn.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'staging'"
         ).fetchall()

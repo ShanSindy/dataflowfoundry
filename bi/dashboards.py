@@ -129,6 +129,14 @@ SUPPLIER_ON_TIME = "SUM(lines_on_time)::numeric / NULLIF(SUM(lines_on_time) + SU
 FILL_RATE = "SUM(finished_filled)::numeric / NULLIF(SUM(finished_committed), 0)"
 FINAL_LEAD = "SUM(final_lead_days)::numeric / NULLIF(SUM(lines_fulfilled), 0)"
 AS_DATE = {"time_format": "%Y-%m-%d", "force_timestamp_formatting": True}
+AS_TIME = {"time_format": "%Y-%m-%d %H:%M", "force_timestamp_formatting": True}
+
+# Sorts deliveries someone has to look at above the rest, then newest first.
+NEEDS_ATTENTION_FIRST = (
+    "MAX(CASE WHEN current_status IN ('clean', 'records quarantined', 'name not found',"
+    " 'refused, correction loaded', 'withdrawn before loading') THEN 0 ELSE 100000 END"
+    " + COALESCE(business_date - DATE '2000-01-01', 0))"
+)
 
 DASHBOARDS = [
     {
@@ -549,13 +557,86 @@ DASHBOARDS = [
             ),
             table(
                 "Deliveries",
-                "mart_data_deliveries",
-                ["delivery_id", "state", "failure_class"],
+                "mart_data_history",
+                ["delivery_id", "current_status", "load_result", "source_status"],
                 [
                     ("Source rows", "SUM(source_rows)", COUNT),
-                    ("Rejected", "SUM(rejected_rows)", COUNT),
+                    ("Quarantined rows", "SUM(rejected_rows)", COUNT),
                     ("Late rows", "SUM(late_rows)", COUNT),
                 ],
+                width=12,
+                limit=500,
+                order=("Attention", NEEDS_ATTENTION_FIRST),
+            ),
+            big(
+                "Published business date",
+                "mart_data_status",
+                "Published business date",
+                "MAX(published_business_date)",
+                "",
+                **AS_DATE,
+            ),
+            big(
+                "Deliveries awaiting publication",
+                "mart_data_status",
+                "Awaiting publication",
+                "SUM(deliveries_awaiting_publication)",
+                COUNT,
+            ),
+            big(
+                "Unresolved refusals",
+                "mart_data_status",
+                "Unresolved refusals",
+                "SUM(unresolved_refusals)",
+                COUNT,
+            ),
+            big(
+                "Source problems",
+                "mart_data_status",
+                "Source problems",
+                "SUM(source_problems)",
+                COUNT,
+            ),
+            table(
+                "Publication and validation",
+                "mart_data_status",
+                [
+                    "last_publication_state",
+                    "last_publication_id",
+                    "last_published_at",
+                    "last_validated_publication_id",
+                    "last_build_result",
+                    "last_build_id",
+                    "last_build_at",
+                ],
+                [("Days since newest data", "MAX(days_since_published_business_date)", COUNT)],
+                width=12,
+                limit=10,
+            ),
+            table(
+                "Source freshness",
+                "mart_data_sources",
+                ["entity", "last_business_date", "last_loaded_at"],
+                [("Days behind newest", "MAX(days_behind)", COUNT)],
+                width=12,
+                limit=50,
+            ),
+            table(
+                "Delivery history",
+                "mart_data_history",
+                [
+                    "delivery_id",
+                    "current_status",
+                    "first_seen_at",
+                    "processed_at",
+                    "published_at",
+                    "publication_id",
+                    "source_checked_at",
+                    "correction_delivery_id",
+                    "arrived_late",
+                    "last_run_id",
+                ],
+                [("Attempts", "SUM(attempts)", COUNT)],
                 width=12,
                 limit=500,
                 order=("Newest", "MAX(business_date)"),
@@ -598,6 +679,28 @@ COLUMN_LABELS = {
     "po_id": "Purchase order",
     "line_number": "Line",
     "exception": "Exception",
+    "entity": "Source",
+    "last_business_date": "Last business date",
+    "last_loaded_at": "Last loaded",
+    "current_status": "Status",
+    "load_result": "Load result",
+    "source_status": "Source",
+    "source_checked_at": "Source checked",
+    "correction_delivery_id": "Corrected by",
+    "arrived_late": "Arrived late",
+    "last_publication_state": "Publication state",
+    "last_publication_id": "Publication",
+    "last_published_at": "Published",
+    "last_validated_publication_id": "Last validated",
+    "last_build_result": "Last build",
+    "last_build_id": "Build",
+    "last_build_at": "Built",
+    "first_seen_at": "First seen",
+    "processed_at": "Processed",
+    "published_at": "Published",
+    "publication_id": "Publication",
+    "publication_reconciled": "Reconciled",
+    "last_run_id": "Last run",
 }
 
 

@@ -10,6 +10,7 @@ from typing import Any
 
 import psycopg
 
+from dataflowfoundry import sources
 from dataflowfoundry.config import ConfigError, db_settings
 from dataflowfoundry.contracts import CONTRACT_VERSION, SUPPORTED_VERSIONS
 from dataflowfoundry.data_dictionary import render
@@ -17,22 +18,23 @@ from dataflowfoundry.db import connect
 from dataflowfoundry.generator import PROFILES, generate
 from dataflowfoundry.load import pending_deliveries, process_delivery, process_inbox
 from dataflowfoundry.migrate import migrate
-from dataflowfoundry.rawstore import DeliveryError, read_delivery
 from dataflowfoundry.transform import TransformError, check_published, init_warehouse, transform
 
 TEMPORARY = 75  # EX_TEMPFAIL: worth retrying
 
 
 def _check_source(args: argparse.Namespace) -> object:
-    names = pending_deliveries(args.inbox)
-    failed = []
-    for name in names:
-        try:
-            read_delivery(args.inbox, name)
-        except DeliveryError as error:
-            failed.append(
-                {"delivery_id": name, "failure_class": error.failure_class, "detail": error.detail}
-            )
+    try:
+        with connect(db_settings("ingest"), autocommit=True) as conn:
+            if not args.inbox.is_dir():  # recorded before the listing below fails
+                sources.mark_absent(conn, [])
+            names = pending_deliveries(args.inbox)
+            failed = sources.sweep(conn, args.inbox, names)
+    except (psycopg.Error, ConfigError):  # the check itself needs no database
+        print("warning: source state could not be recorded", file=sys.stderr)
+        names = pending_deliveries(args.inbox)
+        found = [(name, sources.examine(args.inbox, name)) for name in names]
+        failed = [sources.failure(name, seen) for name, seen in found if seen[0] != "intact"]
     return {"deliveries": len(names), "failed": failed}
 
 
@@ -53,10 +55,12 @@ def _migrate(args: argparse.Namespace) -> object:
 def _ingest(args: argparse.Namespace) -> object:
     settings = db_settings("ingest")
     if args.delivery:
+        name = args.delivery.rstrip("/\\")  # as a shell completes a folder name
+        # Nothing is recorded under a path.
+        if name in ("", ".", "..") or "/" in name or "\\" in name:
+            raise ConfigError("--delivery takes a folder name, not a path")
         results = [
-            process_delivery(
-                settings, args.inbox, args.data, args.delivery, reprocess=args.reprocess
-            )
+            process_delivery(settings, args.inbox, args.data, name, reprocess=args.reprocess)
         ]
     else:
         results = process_inbox(settings, args.inbox, args.data, through=args.through)
@@ -74,12 +78,20 @@ def _ingest(args: argparse.Namespace) -> object:
     }
 
 
-def _record_step(step: str, started: datetime, outcome: str, detail: str | None) -> None:
+def _record_step(
+    step: str,
+    started: datetime,
+    outcome: str,
+    detail: str | None,
+    result: str,
+    publication: int | None,
+) -> None:
     try:
         with connect(db_settings("ingest")) as conn:
             conn.execute(
-                "INSERT INTO ops.step (step, started_at, outcome, detail) VALUES (%s, %s, %s, %s)",
-                (step, started, outcome, detail),
+                "INSERT INTO ops.step (step, started_at, outcome, detail, result, publication_id)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (step, started, outcome, detail, result, publication),
             )
     except psycopg.Error:
         print("warning: step history could not be recorded", file=sys.stderr)
@@ -88,17 +100,24 @@ def _record_step(step: str, started: datetime, outcome: str, detail: str | None)
 def _recorded(step: str, action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     """Keep a history of builds and reconciliations for the data operations dashboard."""
     started = datetime.now(UTC)
-    outcome, detail = "failed", None
+    outcome, detail, publication = "failed", None, None
+    conclusion = "build error" if step == "transform" else "check error"
     try:
         result = action()
-        outcome = "failed" if result.get("failed") else "ok"
-        detail = ", ".join(result.get("failed", [])) or None
+        failed = result.get("failed")
+        outcome = "failed" if failed else "ok"
+        detail = ", ".join(failed or []) or None
+        publication = result.get("publication_id")
+        if step == "transform":
+            conclusion = "held back" if failed else "published"
+        else:
+            conclusion = "failed" if failed else "passed"
         return result
     except TransformError as error:
         detail = str(error)[:500]
         raise
     finally:
-        _record_step(step, started, outcome, detail)
+        _record_step(step, started, outcome, detail, conclusion, publication)
 
 
 def _transform(args: argparse.Namespace) -> object:

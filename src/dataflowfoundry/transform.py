@@ -133,8 +133,11 @@ def _prepare_candidates(conn: psycopg.Connection, *, full_refresh: bool) -> None
                 conn.execute(f"ANALYZE {CANDIDATE}.{name}".encode())
 
 
-def _swap(conn: psycopg.Connection) -> None:
-    """One attempt to replace every published relation with its candidate, all or nothing."""
+def _swap(conn: psycopg.Connection, reconciled: bool) -> int:
+    """One attempt to replace every published relation with its candidate, all or nothing.
+
+    Records the publication in the same transaction and returns its number.
+    """
     with conn.transaction():
         conn.execute(f"SET LOCAL lock_timeout = '{_VACUUM_WAIT}'".encode())
         built, published = _relations(conn, CANDIDATE), _relations(conn, PUBLISHED)
@@ -152,14 +155,22 @@ def _swap(conn: psycopg.Connection) -> None:
                 conn.execute(f"DROP {published[name]} {PUBLISHED}.{name}".encode())
             conn.execute(f"ALTER {built[name]} {CANDIDATE}.{name} SET SCHEMA {PUBLISHED}".encode())
             conn.execute(f"GRANT SELECT ON {PUBLISHED}.{name} TO dff_bi".encode())
+        row = conn.execute(
+            "INSERT INTO ops.publication (last_load_seq, latest_business_date, reconciled) "
+            "SELECT coalesce(max(load_seq), 0), max(business_date), %s FROM ops.delivery "
+            "WHERE state = 'loaded' RETURNING publication_id",
+            (reconciled,),
+        ).fetchone()
+        assert row is not None  # noqa: S101 - an aggregate always yields a row
+        return int(row[0])
 
 
-def _publish(conn: psycopg.Connection) -> None:
+def _publish(conn: psycopg.Connection, reconciled: bool) -> int:
     """Publish when readers allow it. A busy relation releases everything and tries again."""
     deadline = time.monotonic() + _PUBLISH_PATIENCE
     while True:
         try:
-            return _swap(conn)
+            return _swap(conn, reconciled)
         except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
             if time.monotonic() >= deadline:
                 raise  # an OperationalError: the run is retried
@@ -232,22 +243,28 @@ def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[s
             results, failed = _build_and_check(
                 conn, settings, arguments, data, full_refresh=full_refresh
             )
-        if not failed:
-            _publish(conn)
+        publication = None if failed else _publish(conn, data is not None)
     summary = Counter(r["status"] for r in results)
     return {
         "nodes": len(results),
         "results": dict(summary),
         "full_refresh": full_refresh,
         "published": not failed,
+        "publication_id": publication,
         "failed": failed,
     }
 
 
 def check_published(data: Path) -> dict[str, Any]:
     """Reconcile what readers see, with no load or build able to change either side meanwhile."""
-    with _load_lock(db_settings("transform")):
-        return reconcile(data)
+    with _load_lock(db_settings("transform")) as conn:
+        # The check judges a publication only if nothing has been loaded since it was made.
+        current = conn.execute(
+            "SELECT publication_id FROM ops.publication WHERE publication_id ="
+            " (SELECT max(publication_id) FROM ops.publication) AND last_load_seq >="
+            " (SELECT coalesce(max(load_seq), 0) FROM ops.delivery WHERE state = 'loaded')"
+        ).fetchone()
+        return {**reconcile(data), "publication_id": current[0] if current else None}
 
 
 def init_warehouse() -> dict[str, list[str]]:
