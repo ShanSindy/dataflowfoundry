@@ -60,7 +60,7 @@ def _ingest(args: argparse.Namespace) -> object:
     settings = db_settings("ingest")
     if args.delivery:
         name = args.delivery.rstrip("/\\")  # as a shell completes a folder name
-        if "/" in name or "\\" in name:  # nothing is recorded under a path
+        if name in ("", ".", "..") or "/" in name or "\\" in name:  # nothing is recorded under a path
             raise ConfigError("--delivery takes a folder name, not a path")
         results = [
             process_delivery(settings, args.inbox, args.data, name, reprocess=args.reprocess)

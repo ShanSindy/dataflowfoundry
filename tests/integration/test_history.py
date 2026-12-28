@@ -428,11 +428,12 @@ def test_a_folder_that_is_a_link_is_a_refusal(built_scenario):
     assert str(history("2026-01-07", "business_date")[0]) == "2026-01-07"
 
 
-def test_a_path_in_place_of_a_name_records_nothing(built_scenario):
+@pytest.mark.parametrize("given", ["./2026-01-20", ".", "./", "..", "/"])
+def test_a_path_in_place_of_a_name_records_nothing(built_scenario, given):
     inbox, data = str(built_scenario / "inbox"), str(built_scenario / "data")
     before = rows("SELECT count(*) FROM ops.run")
 
-    command = ["ingest", "--inbox", inbox, "--data", data, "--delivery", "./2026-01-20"]
+    command = ["ingest", "--inbox", inbox, "--data", data, "--delivery", given]
 
     assert cli.main(command) == 2
     assert rows("SELECT count(*) FROM ops.run") == before
