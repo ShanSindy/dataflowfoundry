@@ -167,7 +167,7 @@ so that every version loads identical files. For each version the database was c
 day had been ingested and before it was built; each run restored that copy, restarted the database and
 built, five times. Medians, with the range of times:
 
-| | `0aa305f`, before checks | `4d899bf`, first gate | `main`, before purchasing | `main`, with purchasing code | this change |
+| Purchasing data: none in any column | `0aa305f`, before checks | `4d899bf`, first gate | `b278db6`, `main` before the purchasing warehouse | `35a0e0d`, integrated `main` | this change |
 |---|---|---|---|---|---|
 | Incremental build | 13.5 s | 28.2 s | 34.5 s | 34.2 s | 26.2 s |
 | Range | 12.2-13.9 | 24.9-29.8 | 31.6-41.6 | 33.2-37.5 | 25.5-27.0 |
@@ -182,6 +182,17 @@ built, five times. Medians, with the range of times:
 the kernel's figure for the whole container, file cache included. The increment is one day of 8,295
 rows; the number of keys it touched was not counted. Ingesting it takes a further 4 to 5 s on every
 version. Standalone `reconcile` went from 22.9 s and 1,002 MB on `main` to 17.1 s and 505 MB.
+
+The figures quoted elsewhere come from these configurations:
+
+| Figure | Code | Data | Purchasing |
+|---|---|---|---|
+| 34.2 s, "integrated" | `35a0e0d` | version 1 | code present, no purchasing data |
+| 26.2 s | this change | version 1 | code present, no purchasing data |
+| 33.8 s (below) | this change | version 2 | with purchasing data |
+| not measured | `35a0e0d` | version 2 | with purchasing data |
+
+So there is no before-and-after figure for this change on data with purchasing.
 
 **What the time was.** Profiling `main` showed that publication itself takes 0.05 s. Reconciliation
 took 20 s after a 12 s build: 9 s matching rows in the database, 4.5 s recomputing facts, 3 s
@@ -199,7 +210,9 @@ which had none, already took 28 s here (its publication copied every row, 9 s of
   peak with no change in time.
 
 **What it costs.** The database holds the recomputed facts in temporary tables at the same time rather
-than one after another, and its peak memory is higher. The build and the recomputation compete for
+than one after another, and the comparison may use 256 MB of `work_mem` for each grouping step (hash
+operations up to twice that). Its peak memory is higher; how much of the rise is due to each was not
+measured. The build and the recomputation compete for
 CPU: dbt's part went from 12 to 16 s.
 With all facts held at once, the `extended` database grew by about 370 MB while the check ran, on
 top of the candidate copies; a full disk was not tested. A failed or interrupted build now waits for
@@ -227,7 +240,7 @@ Going much further would mean checking only the keys a build touched, with the f
 periodically. That would let a misplaced row outside those keys reach dashboards until the next full
 run, so it was not done.
 
-**Purchasing has a cost.** The same code and profile with and without purchasing data:
+**Purchasing has a cost.** The same code (this change) and profile with and without purchasing data:
 
 | | Version 1 | Version 2 |
 |---|---|---|
