@@ -221,9 +221,8 @@ operations up to twice that). Its peak memory is higher; how much of the rise is
 measured. The build and the recomputation compete for
 CPU: dbt's part went from 12 to 16 s.
 With all facts held at once, the `extended` database (in a single check, not kept) grew by about 370 MB while the check ran, on
-top of the candidate copies; a full disk was not tested. A failed or interrupted build now waits for
-the recomputation to finish, holding the load lock, before the command returns (up to about a quarter
-of a minute on `extended`), and a recomputation that fails is reported only once dbt is done. The
+top of the candidate copies; a full disk was not tested. A failed or interrupted build waited for the whole recomputation
+before returning (changed below), and a recomputation that fails is reported only once dbt is done. The
 allocator thresholds can be overridden with `MALLOC_MMAP_THRESHOLD_` in a command-line run; no test
 guards the memory gain.
 
@@ -267,6 +266,51 @@ Version 2 adds 65,366 order lines and 72,532 receipt lines to the warehouse. Mos
 reading the purchase history to recompute them. The earlier comparison above, which found build times
 within noise, was wrong about this: it set different code against each other. Dashboard queries on
 version 2 have a median of 0.7 ms and a slowest of 7.1 ms.
+
+## Reading each file once
+
+Measured on 2026-12-28 on the `extended` profile. Each contract version has one snapshot of the
+database, taken after the last day was ingested, and every build restored that snapshot, so only the
+pipeline image differs. Runs rotated through the versions; five each, medians with ranges. 2 CPUs and
+2 GB per container, PostgreSQL 18, and another project's idle containers running.
+
+| Incremental build | `main` `7e8d795` | with the two mart checks | this change |
+|---|---|---|---|
+| Version 2 (with purchasing) | 30.2 s (28.5-34.7) | 29.2 s (29.0-31.1) | 26.6 s (25.4-27.5) |
+| Including container start | 30.9 s | 30.0 s | 27.3 s |
+| Largest pipeline process | 514 MB | 512 MB | 511 MB |
+| Pipeline container peak | 601 MB | 599 MB | 582 MB |
+| Database container peak | 1,166 MB (1,129-1,872) | 1,174 MB (1,131-1,182) | 1,192 MB (1,171-1,216) |
+| Pipeline and database CPU time | 22.4 and 30.2 s | 22.2 and 30.6 s | 17.7 and 29.9 s |
+| Version 1 (no purchasing data) | 26.5 s (24.4-28.2) | not run | 23.6 s (23.1-24.1) |
+| Version 1 on 4 CPUs, three runs | 23.1 s | not run | 19.9 s (19.8-19.9) |
+| Standalone `reconcile`, version 2, one run | 19.6 s | 20.7 s | 16.0 s |
+
+Ingesting the last day adds about 4.5 s whatever the build. All versions reported the same source and
+warehouse figure for each of the 26 checks they share. The two mart checks cost too little to show in
+these timings; `main` and the version with them differ by less than their run-to-run spread.
+
+**What changed.** No check was removed or narrowed.
+
+- The file totals come from the tables the recomputation has already read, instead of reading and
+  sorting the same files again.
+- The recomputation starts before the candidate tables are prepared, which it never depended on.
+- When the build fails or is interrupted, the recomputation is told to stop. It does so at the next
+  batch of rows or after the fact it is computing, and is still waited for, so nothing outlives the
+  call that holds the load lock.
+
+**The target is not met:** 23.6 s against 16.7 s on version 1 data, 19.9 s on 4 CPUs. Memory is well
+under 681 MB. The build now waits mostly for dbt, whose slowest statements were the data test that
+replays stock movements (5.3 s) and the order, shipment and fulfilment facts (3 to 4.5 s each).
+
+**Looked at and not adopted.**
+
+- Reading the purchase history once rather than three times: profiling put the extra reads at about
+  half a second.
+- `work_mem` of 32 or 64 MB for dbt: 23.3, 23.3 and 23.25 s, so sorts spilling is not what costs.
+- Rechecking only the keys a build touched: a misplaced row outside them would reach dashboards.
+
+Indexes and the dbt models' query plans were not studied further.
 
 ## Limits
 
