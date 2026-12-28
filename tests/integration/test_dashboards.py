@@ -25,7 +25,7 @@ def warehouse(migrated, tmp_path_factory):
     with connect(db_settings("migrator")) as conn:
         conn.execute(
             "TRUNCATE ops.delivery, ops.delivery_file, ops.rejection,"
-            " ops.run, ops.step, ops.publication"
+            " ops.run, ops.step, ops.publication, ops.source_state"
         )
         tables = conn.execute(
             "SELECT tablename FROM pg_tables WHERE schemaname = 'staging'"

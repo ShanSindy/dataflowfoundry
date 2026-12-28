@@ -24,6 +24,7 @@ def clean_db(migrated):
         "ops.run",
         "ops.step",
         "ops.publication",
+        "ops.source_state",
     ]
     with connect(settings) as conn:
         conn.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY")

@@ -254,8 +254,14 @@ def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[s
 
 def check_published(data: Path) -> dict[str, Any]:
     """Reconcile what readers see, with no load or build able to change either side meanwhile."""
-    with _load_lock(db_settings("transform")):
-        return reconcile(data)
+    with _load_lock(db_settings("transform")) as conn:
+        # The check judges a publication only if nothing has been loaded since it was made.
+        current = conn.execute(
+            "SELECT publication_id FROM ops.publication WHERE publication_id ="
+            " (SELECT max(publication_id) FROM ops.publication) AND last_load_seq >="
+            " (SELECT coalesce(max(load_seq), 0) FROM ops.delivery WHERE state = 'loaded')"
+        ).fetchone()
+        return {**reconcile(data), "publication_id": current[0] if current else None}
 
 
 def init_warehouse() -> dict[str, list[str]]:
