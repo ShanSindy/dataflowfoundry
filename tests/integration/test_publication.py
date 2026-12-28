@@ -264,6 +264,7 @@ def test_a_failed_build_stops_the_recomputation_and_waits_for_it(built_scenario,
 def test_an_interrupt_after_the_build_stops_the_recomputation_mid_copy(built_scenario, monkeypatch):
     """Ctrl-C while waiting for it once dbt is done, with rows already flowing to the server."""
     before = published()
+    add_an_order(built_scenario)
     copying, ended, recompute = threading.Event(), [], module.prepare
     copy_in = attribution._copy_in
 
@@ -335,6 +336,32 @@ def test_a_failure_at_any_stage_leaves_nothing_running_or_changed(
     with pytest.raises(TransformError, match=failing):
         transform(built_scenario / "data")
 
+    assert left_behind() == []
+    assert published() == before
+
+
+def test_a_failed_build_cancels_a_statement_the_recomputation_is_waiting_on(
+    built_scenario, monkeypatch
+):
+    before = published()
+    add_an_order(built_scenario)
+    sleeping = "SELECT count(*) FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep%'"
+
+    def stuck(conn, data, stopped):
+        conn.execute("SELECT pg_sleep(600)")
+
+    def broken(*args):  # only the same role may read another session's statement
+        with connect(db_settings("transform"), autocommit=True) as conn:
+            wait_for(lambda: conn.execute(sleeping).fetchone() == (1,), 30)
+        raise TransformError("dbt failed")
+
+    monkeypatch.setattr(module, "prepare", stuck)
+    monkeypatch.setattr(module, "_dbt", broken)
+    started = time.monotonic()
+    with pytest.raises(TransformError, match="dbt failed"):
+        transform(built_scenario / "data")
+
+    assert time.monotonic() - started < 60
     assert left_behind() == []
     assert published() == before
 

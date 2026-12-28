@@ -267,11 +267,12 @@ reading the purchase history to recompute them. The earlier comparison above, wh
 within noise, was wrong about this: it set different code against each other. Dashboard queries on
 version 2 have a median of 0.7 ms and a slowest of 7.1 ms.
 
-## Reading each file once
+## Fewer reads when checking
 
 Measured on 2026-12-28 on the `extended` profile. Each contract version has one snapshot of the
 database, taken after the last day was ingested, and every build restored that snapshot, so only the
-pipeline image differs. Runs rotated through the versions; five each, medians with ranges. 2 CPUs and
+pipeline image differs. "This change" was measured at `aeb62c4`, before the last changes to how an
+interrupted or failed build stops, which a successful build does not run. Runs rotated through the versions; five each, medians with ranges. 2 CPUs and
 2 GB per container, PostgreSQL 18, with another project's containers and this project's own idle stack and
 test database also running.
 
@@ -297,11 +298,11 @@ these timings; `main` and the version with them differ by less than their run-to
   sorting the same files again.
 - The recomputation starts before the candidate tables are prepared, which it never depended on.
 - When the build fails or is interrupted, the recomputation is told to stop. It does so at the next
-  batch of rows or after the fact it is computing, and is still waited for, so nothing outlives the
-  call that holds the load lock.
+  batch of rows or after the fact it is computing, and its running statement is cancelled. It is
+  still waited for, so it does not outlive the call that holds the load lock.
 
-**The target is not met:** 23.6 s against 16.7 s on version 1 data, 19.9 s on 4 CPUs. Memory is well
-under 681 MB. The build now waits mostly for dbt, whose slowest statements were the data test that
+**The target is not met:** 23.6 s against 16.7 s on version 1 data, 19.9 s on 4 CPUs. The largest pipeline
+process, 511 MB, is under the 681 MB target. The build now waits mostly for dbt, whose slowest statements were the data test that
 replays stock movements (5.3 s) and the order, shipment and fulfilment facts (3 to 4.5 s each).
 
 **Looked at and not adopted.**
