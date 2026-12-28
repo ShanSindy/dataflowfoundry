@@ -131,6 +131,13 @@ FINAL_LEAD = "SUM(final_lead_days)::numeric / NULLIF(SUM(lines_fulfilled), 0)"
 AS_DATE = {"time_format": "%Y-%m-%d", "force_timestamp_formatting": True}
 AS_TIME = {"time_format": "%Y-%m-%d %H:%M", "force_timestamp_formatting": True}
 
+# Sorts deliveries someone has to look at above the rest, then newest first.
+NEEDS_ATTENTION_FIRST = (
+    "MAX(CASE WHEN current_status IN ('clean', 'records quarantined', 'name not found',"
+    " 'refused, correction loaded', 'refused, folder removed') THEN 0 ELSE 100000 END"
+    " + COALESCE(business_date - DATE '2000-01-01', 0))"
+)
+
 DASHBOARDS = [
     {
         "title": "Executive overview",
@@ -559,7 +566,7 @@ DASHBOARDS = [
                 ],
                 width=12,
                 limit=500,
-                order=("Newest", "MAX(business_date)"),
+                order=("Attention", NEEDS_ATTENTION_FIRST),
             ),
             big(
                 "Published business date",
@@ -604,7 +611,7 @@ DASHBOARDS = [
                 ],
                 [("Days since newest data", "MAX(days_since_published_business_date)", COUNT)],
                 width=12,
-                limit=1,
+                limit=10,
             ),
             table(
                 "Source freshness",
