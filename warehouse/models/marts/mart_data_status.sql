@@ -37,7 +37,7 @@ build as (
 ),
 
 history as (
-    select current_status, source_status, load_result
+    select current_status
     from ({{ delivery_history() }}) as h
 )
 
@@ -56,10 +56,14 @@ select
         select count(*) from {{ source('ops', 'delivery') }}
         where state = 'loaded' and load_seq > coalesce(p.last_load_seq, 0)
     ) as deliveries_awaiting_publication,
-    (select count(*) from history where current_status = 'refused') as unresolved_refusals,
+    -- Removing a refused folder resolves nothing, so it still counts.
     (
         select count(*) from history
-        where load_result like 'loaded%' and source_status in ('missing', 'invalid', 'changed')
+        where current_status in ('refused', 'refused, folder removed')
+    ) as unresolved_refusals,
+    (
+        select count(*) from history
+        where current_status in ('source missing', 'source invalid', 'source changed')
     ) as source_problems,
     (
         select coalesce(sum(rejected_rows), 0) from {{ source('ops', 'delivery') }}

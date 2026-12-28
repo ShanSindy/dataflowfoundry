@@ -98,12 +98,15 @@ The data operations dashboard keeps what happened apart from how things are now.
 | source missing, source invalid, source changed | Loaded, but the folder is now gone, fails its manifest, or differs from what was loaded. The loaded data and the raw copy are unaffected |
 | source not checked | Loaded before folders were recorded, and not looked at since |
 | refused | Not loaded, and nothing has resolved it |
-| refused, correction loaded | A later `<name>-suffix` delivery loaded. This is inferred from the name |
-| refused, folder removed | The sender withdrew the folder |
+| refused, correction loaded | A `<date>-suffix` delivery for the same date loaded after the refusal. This is inferred from the name |
+| refused, folder removed | The folder is gone and nothing shows it was corrected. Still counted as unresolved |
+| waiting to load | Seen in the inbox and not yet tried, usually behind a folder that failed |
+| withdrawn before loading | Seen in the inbox, never tried, then removed |
 | name not found | Every attempt named something that does not exist. Not counted as a refusal |
 | unfinished attempt | An attempt started and recorded no outcome: still running, or its process died |
 
-Folders are looked at by `check-source`, the first task of a run, and by `ingest`. A folder changed
+A correction sent under a later date is not recognised, so its refusal stays listed. An inbox that
+is missing or empty shows every delivery's source as gone. Folders are looked at by `check-source`, the first task of a run, and by `ingest`. A folder changed
 between checks shows its last observed state until the next one; `source_checked_at` says when that
 was. Every change of state stays in `ops.source_state`, and every attempt in `ops.run`.
 

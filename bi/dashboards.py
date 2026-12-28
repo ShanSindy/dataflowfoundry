@@ -134,7 +134,7 @@ AS_TIME = {"time_format": "%Y-%m-%d %H:%M", "force_timestamp_formatting": True}
 # Sorts deliveries someone has to look at above the rest, then newest first.
 NEEDS_ATTENTION_FIRST = (
     "MAX(CASE WHEN current_status IN ('clean', 'records quarantined', 'name not found',"
-    " 'refused, correction loaded', 'refused, folder removed') THEN 0 ELSE 100000 END"
+    " 'refused, correction loaded', 'withdrawn before loading') THEN 0 ELSE 100000 END"
     " + COALESCE(business_date - DATE '2000-01-01', 0))"
 )
 

@@ -346,8 +346,10 @@ def process_inbox(
 ) -> list[dict[str, Any]]:
     """Load deliveries in date order. Later ones depend on earlier ones, so stop at a failure."""
     results = []
-    pending = pending_deliveries(inbox)
     with connect(settings, autocommit=True) as conn:
+        if not inbox.is_dir():  # every source is unavailable, and listing it below fails the run
+            sources.mark_absent(conn, [])
+        pending = pending_deliveries(inbox)
         sources.mark_absent(conn, pending)
     for delivery_id in pending:
         if through and delivery_id[:10] > through:

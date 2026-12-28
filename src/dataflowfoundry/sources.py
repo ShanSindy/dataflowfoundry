@@ -24,7 +24,8 @@ def from_error(error: DeliveryError) -> Observation:
 def record(conn: psycopg.Connection, delivery_id: str, observation: Observation) -> None:
     """Extend the current period, or start a new one when something changed.
 
-    A folder that is absent and was never seen is a mistyped name, not a missing source.
+    A folder that is absent, was never seen and was never refused is a mistyped name, not a
+    missing source.
     """
     state, failure_class, detail = observation
     values = {"id": delivery_id[:60], "state": state, "class": failure_class, "detail": detail}
@@ -49,6 +50,11 @@ def record(conn: psycopg.Connection, delivery_id: str, observation: Observation)
                 %(state)s <> 'missing'
                 OR EXISTS (SELECT FROM latest)
                 OR EXISTS (SELECT FROM ops.delivery WHERE delivery_id = %(id)s)
+                OR EXISTS (
+                    SELECT FROM ops.run WHERE delivery_id = %(id)s AND outcome = 'failed'
+                        AND failure_class IS DISTINCT FROM 'not_found'
+                        AND coalesce(detail, '') NOT LIKE 'no delivery folder %%'
+                )
             )
         """,
         values,
@@ -59,6 +65,7 @@ def mark_absent(conn: psycopg.Connection, present: Iterable[str]) -> None:
     """Deliveries on record whose folders are not in the inbox."""
     known = conn.execute(
         "SELECT delivery_id FROM ops.delivery UNION SELECT delivery_id FROM ops.source_state"
+        " UNION SELECT delivery_id FROM ops.run WHERE outcome = 'failed'"
     ).fetchall()
     here = {name[:60] for name in present}
     for (delivery_id,) in known:

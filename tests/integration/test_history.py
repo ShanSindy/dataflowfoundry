@@ -250,7 +250,7 @@ def test_a_refusal_is_resolved_by_a_correction_or_a_withdrawal(built_scenario, r
 
     assert history("2026-01-07", "current_status", "correction_delivery_id") == expected
     assert history("2026-01-07", "load_result", "refusals") == ("refused", 1)
-    assert shown("unresolved_refusals") == (0,)
+    assert shown("unresolved_refusals") == (0 if resolved_by == "a correction" else 1,)
 
 
 def test_a_delivery_that_arrives_after_later_ones_is_marked(built_scenario):
@@ -329,3 +329,77 @@ def test_times_and_numbers_follow_one_another_through_the_pipeline(built_scenari
     assert (built, check) == ("transform", "reconcile")
     assert made == checked == publication
     assert start <= published <= end <= check_start <= check_end
+
+
+def test_retrying_a_corrected_refusal_does_not_reopen_it(built_scenario):
+    refuse(built_scenario, "2026-01-07-fix1")
+    send(built_scenario, "2026-01-07-fix2")
+    assert load(built_scenario, "2026-01-07-fix2")["outcome"] == "loaded"
+
+    assert load(built_scenario, "2026-01-07-fix1")["outcome"] == "failed"
+
+    assert history("2026-01-07-fix1", "current_status") == ("refused, correction loaded",)
+    assert shown("unresolved_refusals") == (0,)
+
+
+def test_folders_a_stopped_run_never_tried_are_still_shown(built_scenario):
+    broken = built_scenario / "inbox" / "2026-01-07"
+    broken.mkdir()
+    (broken / "manifest.json").write_text("half written")
+    send(built_scenario, "2026-01-08")
+
+    assert check_source(built_scenario) == 1  # the daily run goes no further
+
+    assert source("2026-01-07") == ("not loaded", "invalid", "source invalid")
+    assert source("2026-01-08") == ("not loaded", "intact", "waiting to load")
+    assert shown("source_problems") == (1,)
+
+
+def test_what_an_earlier_release_recorded_is_read_correctly(built_scenario):
+    """It kept no source state, and called an absent folder an invalid source."""
+    with connect(db_settings("ingest")) as conn:
+        for name, kind, detail in (
+            ("2026-01-30", "invalid_source", "no delivery folder 2026-01-30"),
+            ("2026-01-31", "manifest_error", "manifest.json is missing"),
+        ):
+            conn.execute(
+                "INSERT INTO ops.run (delivery_id, finished_at, outcome, failure_class, detail)"
+                " VALUES (%s, now(), 'failed', %s, %s)",
+                (name, kind, detail),
+            )
+
+    check_source(built_scenario)
+
+    assert history("2026-01-30", "current_status") == ("name not found",)
+    assert history("2026-01-31", "current_status") == ("refused, folder removed",)
+    assert shown("unresolved_refusals") == (1,)
+
+
+@pytest.mark.parametrize("command", ["check-source", "ingest"])
+def test_an_inbox_that_has_gone_leaves_nothing_clean(built_scenario, command):
+    check_source(built_scenario)
+    (built_scenario / "inbox").rename(built_scenario / "unmounted")
+    arguments = [command, "--inbox", str(built_scenario / "inbox")]
+    if command == "ingest":
+        arguments += ["--data", str(built_scenario / "data")]
+
+    assert cli.main(arguments) != 0
+
+    assert shown("source_problems") == (5,)
+
+
+def test_a_folder_name_completed_with_a_slash_is_the_same_delivery(built_scenario):
+    inbox, data = str(built_scenario / "inbox"), str(built_scenario / "data")
+
+    assert cli.main(["ingest", "--inbox", inbox, "--data", data, "--delivery", "2026-01-02/"]) == 0
+
+    assert rows("SELECT count(*) FROM ops.run WHERE delivery_id LIKE '%/'") == [(0,)]
+
+
+def test_a_reprocess_without_a_raw_copy_does_not_disown_the_name(built_scenario):
+    send(built_scenario, "2026-01-07")
+    check_source(built_scenario)
+
+    assert load(built_scenario, "2026-01-07", reprocess=True)["outcome"] == "failed"
+
+    assert source("2026-01-07") == ("not loaded", "intact", "waiting to load")

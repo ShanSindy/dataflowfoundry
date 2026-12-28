@@ -2,7 +2,8 @@
   One row per delivery name the pipeline has tried. A macro because two views need it and a
   publication replaces views one at a time, so neither may depend on the other.
 
-  load_result (history): loaded | loaded, records quarantined | refused | never found | unfinished
+  load_result (history): loaded | loaded, records quarantined | refused | not loaded |
+      never found | unfinished
   source_status (the inbox, when last checked): intact | missing | invalid | changed | not checked
   current_status: what to tell an operator now. `clean` needs a load without quarantined rows and
   a source seen intact.
@@ -13,8 +14,10 @@ with attempts as (
         delivery_id,
         min(started_at) as first_seen_at,
         count(*) as attempts,
+        -- Earlier releases recorded a name that did not exist as `invalid_source`.
         count(*) filter (
             where outcome = 'failed' and failure_class is distinct from 'not_found'
+                and coalesce(detail, '') not like 'no delivery folder %'
         ) as refusals,
         max(finished_at) as last_finished_at,
         min(finished_at) filter (where outcome = 'loaded') as first_loaded_at,
@@ -42,10 +45,20 @@ recorded as (
     union all
     -- Tried but never recorded as a delivery: refused early, never found or cut off.
     select a.delivery_id, null, 'failed', a.last_failure_class, null, null, null,
-        coalesce(a.last_finished_at, a.last_started_at), null
+        a.last_finished_at, null
     from attempts as a
     where (a.ever_failed or a.ever_unfinished) and not exists (
         select from {{ source('ops', 'delivery') }} as d where d.delivery_id = a.delivery_id
+    )
+    union all
+    -- Seen in the inbox but never tried: a run stops at the first folder that fails.
+    select i.delivery_id, null, 'not loaded', null, null, null, null, null, null
+    from inbox as i
+    where not exists (
+        select from {{ source('ops', 'delivery') }} as d where d.delivery_id = i.delivery_id
+    ) and not exists (
+        select from attempts as a
+        where a.delivery_id = i.delivery_id and (a.ever_failed or a.ever_unfinished)
     )
 ),
 
@@ -63,14 +76,19 @@ described as (
             when d.state = 'loaded' and d.rejected_rows > 0 then 'loaded, records quarantined'
             when d.state = 'loaded' then 'loaded'
             when d.load_seq is not null or a.refusals > 0 then 'refused'
-            when a.ever_failed then 'never found'
-            else 'unfinished'
+            when d.state = 'not loaded' then 'not loaded'
+            when a.ever_failed is not true then 'unfinished'
+            when i.delivery_id is null then 'never found'
+            else 'not loaded'
         end as load_result,
-        -- A refused delivery is taken as corrected once a later `<name>-suffix` delivery loads.
+        -- A refusal is taken as corrected once a `<date>-suffix` delivery first loads after it.
+        -- Retrying the refused folder does not undo that.
         case when d.state = 'failed' then (
             select min(c.delivery_id) from {{ source('ops', 'delivery') }} as c
-            where c.state = 'loaded' and starts_with(c.delivery_id, d.delivery_id || '-')
-                and c.updated_at > d.updated_at
+            inner join attempts as ca on ca.delivery_id = c.delivery_id
+            where c.state = 'loaded' and c.delivery_id <> d.delivery_id
+                and starts_with(c.delivery_id, left(d.delivery_id, 10) || '-')
+                and ca.first_loaded_at > a.first_seen_at
         ) end as correction_delivery_id,
         d.state = 'loaded' and exists (
             select from {{ source('ops', 'delivery') }} as o
@@ -93,6 +111,9 @@ select
             then 'refused, correction loaded'
         when h.load_result = 'refused' and h.source_status = 'missing' then 'refused, folder removed'
         when h.load_result = 'refused' then 'refused'
+        when h.load_result = 'not loaded' and h.source_status = 'missing'
+            then 'withdrawn before loading'
+        when h.load_result = 'not loaded' and h.source_status = 'intact' then 'waiting to load'
         when h.source_status in ('missing', 'invalid', 'changed') then 'source ' || h.source_status
         when h.source_status = 'not checked' then 'source not checked'
         when h.rejected_rows > 0 then 'records quarantined'

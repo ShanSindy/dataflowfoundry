@@ -10,7 +10,7 @@ CREATE TABLE ops.source_state (
     last_checked_at  timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX ON ops.source_state (delivery_id, observation_id);
-GRANT SELECT, INSERT, UPDATE ON ops.source_state TO dff_ingest;
+GRANT SELECT, INSERT, UPDATE (last_checked_at) ON ops.source_state TO dff_ingest;
 GRANT SELECT ON ops.source_state TO dff_transform;
 
 -- What a build or check concluded, and about which publication.

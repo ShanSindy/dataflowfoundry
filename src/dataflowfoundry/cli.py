@@ -24,12 +24,15 @@ TEMPORARY = 75  # EX_TEMPFAIL: worth retrying
 
 
 def _check_source(args: argparse.Namespace) -> object:
-    names = pending_deliveries(args.inbox)
     try:
         with connect(db_settings("ingest"), autocommit=True) as conn:
+            if not args.inbox.is_dir():  # recorded before the listing below fails
+                sources.mark_absent(conn, [])
+            names = pending_deliveries(args.inbox)
             failed = sources.sweep(conn, args.inbox, names)
     except (psycopg.Error, ConfigError):  # the check itself needs no database
         print("warning: source state could not be recorded", file=sys.stderr)
+        names = pending_deliveries(args.inbox)
         found = [(name, sources.examine(args.inbox, name)) for name in names]
         failed = [
             {"delivery_id": name, "failure_class": kind, "detail": detail}
@@ -56,10 +59,9 @@ def _migrate(args: argparse.Namespace) -> object:
 def _ingest(args: argparse.Namespace) -> object:
     settings = db_settings("ingest")
     if args.delivery:
+        name = args.delivery.rstrip("/\\")  # as a shell completes a folder name
         results = [
-            process_delivery(
-                settings, args.inbox, args.data, args.delivery, reprocess=args.reprocess
-            )
+            process_delivery(settings, args.inbox, args.data, name, reprocess=args.reprocess)
         ]
     else:
         results = process_inbox(settings, args.inbox, args.data, through=args.through)
