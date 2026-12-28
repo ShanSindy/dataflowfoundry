@@ -284,6 +284,31 @@ def test_an_item_change_reaches_a_shipment_whose_header_is_on_another_order(buil
     assert_incremental_equals_full_refresh()
 
 
+def test_a_corrected_order_line_sent_alone_restates_its_order(built_scenario):
+    """Neither the order header nor anything else about the order comes with it."""
+    write_delivery(built_scenario / "inbox", "2026-01-06", {
+        "order_items": [["O2", 1, "P1", 3, "12.00", "0.00", "2026-01-06T09:00:00Z"]]
+    })  # fmt: skip
+    load(built_scenario / "inbox", built_scenario / "data", "2026-01-06")
+    transform()
+
+    assert rows("SELECT quantity FROM marts.fct_order_line WHERE order_id = 'O2'") == [(3,)]
+    assert rows(
+        "SELECT ordered_units FROM marts.fct_order_fulfillment WHERE order_id = 'O2'"
+    ) == [(3,)]
+    assert reconcile(built_scenario / "data")["failed"] == []
+    assert_incremental_equals_full_refresh()
+
+
+def test_copied_facts_are_not_left_for_autovacuum_to_hold_up_publication(built_scenario):
+    transform()  # incremental: the facts are copies of the published ones
+
+    assert rows(
+        "SELECT relname FROM pg_class WHERE relnamespace = 'marts'::regnamespace"
+        " AND 'autovacuum_vacuum_insert_threshold=-1' = ANY(reloptions) ORDER BY 1"
+    ) == [(table,) for table in sorted(FACTS)]
+
+
 def test_an_order_without_lines_is_not_reported_as_a_difference(built_scenario):
     at = "2026-01-06T09:00:00Z"
     write_delivery(built_scenario / "inbox", "2026-01-06", {"orders": [
