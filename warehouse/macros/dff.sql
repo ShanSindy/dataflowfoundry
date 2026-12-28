@@ -20,22 +20,26 @@ order by {% for k in keys %}s.{{ k }}, {% endfor %}s.updated_at desc
    after, because Postgres does not push a join through DISTINCT ON.
 
    The filter always names a column of the record's key, so every version of a selected record is
-   read. A record is selected if any of its versions belongs to a changed order. #}
+   read. A record is selected if any of its versions belongs to a changed order.
+
+   The ids of the key are passed as an array so that they are fetched by index, for the reason given
+   at `newly_loaded`. Only a key is: on a column with no index, Postgres would compare every row with
+   every element of the array, one by one. #}
 {% macro current(entity) %}
 {%- set keys = {'orders': ['order_id'], 'order_items': ['order_id', 'line_number'],
                 'shipments': ['shipment_id'], 'shipment_items': ['shipment_id', 'line_number'],
                 'returns': ['return_id']}[entity] -%}
 {%- if is_incremental() -%}
 {%- if keys[0] == 'order_id' -%}
-    {%- set only = 's.order_id in (select order_id from changed)' -%}
+    {%- set only = 's.order_id = any(array(select order_id from changed))' -%}
 {%- else -%}
     {%- set only -%}
-s.{{ keys[0] }} in (select {{ keys[0] }} from {{ source('staging', entity) }}
+s.{{ keys[0] }} = any(array(select {{ keys[0] }} from {{ source('staging', entity) }}
     where order_id in (select order_id from changed)
     {%- if entity == 'shipment_items' %}
     union select shipment_id from {{ source('staging', 'shipments') }}
     where order_id in (select order_id from changed)
-    {%- endif %})
+    {%- endif %}))
     {%- endset -%}
 {%- endif -%}
 ({{ latest(entity, keys, only) }})
