@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from dataflowfoundry import totals
 from dataflowfoundry.contracts import BY_NAME
 from dataflowfoundry.validation import column_name
 from dataflowfoundry.versions import latest
@@ -278,9 +279,7 @@ def exceptions(lines: pa.Table, receipts: pa.Table, as_of: date | None) -> pa.Ta
     over = pc.and_(pc.greater(lines["over_quantity"], 0), pc.invert(cancelled))
     listed("over_received", lines, over, "last_received_date", "over_quantity")
     unwanted = pc.and_(cancelled, pc.greater(lines["received_quantity"], 0))
-    listed(
-        "received_on_cancelled_line", lines, unwanted, "last_received_date", "received_quantity"
-    )
+    listed("received_on_cancelled_line", lines, unwanted, "last_received_date", "received_quantity")
     short = pc.greater(lines["short_quantity"], 0)
     listed("closed_short", lines, short, "original_expected_date", "short_quantity")
     overdue = pc.and_(
@@ -305,7 +304,7 @@ def exceptions(lines: pa.Table, receipts: pa.Table, as_of: date | None) -> pa.Ta
 
 
 def purchasing(
-    data: Path, deliveries: list[str], warehouses: pa.Table
+    data: Path, deliveries: list[str], warehouses: pa.Table, found: dict[str, int]
 ) -> Iterator[tuple[pa.Table, pa.Table]]:
     """Yields the order lines (still without a product version) and then the receipt lines.
 
@@ -320,6 +319,7 @@ def purchasing(
         "purchase_order_lines", "product_id", "ordered_quantity", "cancelled_quantity",
         "expected_date",
     )  # fmt: skip
+    ordered_lines = lines.select(["ordered_quantity"])
     lines = lines.drop_columns(["updated_at"]).join(
         orders.drop_columns(["updated_at"]), keys="po_id", join_type="inner"
     )
@@ -340,6 +340,7 @@ def purchasing(
         ["inbound_id", "header_po_id", "received_warehouse_id", "dispatched_at", "received_at"]
     )
     items = current("inbound_shipment_items", "po_id", "quantity").drop_columns(["updated_at"])
+    found.update(totals.purchases(ordered_lines, headers, items))
     items = items.join(headers, keys="inbound_id", join_type="inner")
     items = items.append_column("dispatched_date", _date(items["dispatched_at"]))
     items = items.append_column("received_date", _date(items["received_at"]))

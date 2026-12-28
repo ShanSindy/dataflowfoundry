@@ -13,6 +13,7 @@ import pytest
 
 from dataflowfoundry import cli
 from dataflowfoundry import transform as module
+from dataflowfoundry.attribution import Stopped
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.db import connect
 from dataflowfoundry.load import LOAD_LOCK
@@ -234,13 +235,18 @@ def test_a_check_that_cannot_finish_publishes_nothing(built_scenario, monkeypatc
     assert published() == before
 
 
-def test_a_failed_build_waits_for_the_recomputation_before_giving_up(built_scenario, monkeypatch):
+def test_a_failed_build_stops_the_recomputation_and_waits_for_it(built_scenario, monkeypatch):
     """The thread must not outlive the call that started it, or the load lock that covers it."""
-    finished, recompute = [], module.prepare
+    ended, recompute = [], module.prepare
 
     def slow(*args):
-        time.sleep(3)
-        finished.append(recompute(*args))
+        time.sleep(3)  # the build has failed by now
+        try:
+            recompute(*args)
+        except Stopped:
+            ended.append("stopped")
+            raise
+        ended.append("finished")
 
     def broken(*args):
         raise TransformError("dbt failed")
@@ -250,7 +256,13 @@ def test_a_failed_build_waits_for_the_recomputation_before_giving_up(built_scena
     with pytest.raises(TransformError, match="dbt failed"):
         transform(built_scenario / "data")
 
-    assert len(finished) == 1
+    assert ended == ["stopped"]
+    with connect(db_settings("transform")) as conn:  # nothing of it is left running
+        busy = conn.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+            " AND pid <> pg_backend_pid() AND state <> 'idle' AND usename = current_user"
+        ).fetchone()
+    assert busy == (0,)
 
 
 def test_a_standalone_check_waits_for_a_load_or_build_to_finish(built_scenario):
