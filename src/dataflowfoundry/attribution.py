@@ -3,8 +3,8 @@
 Totals agree when a refund sits on the wrong line or stock under the wrong product. This rebuilds
 every column of every fact (except the build's own watermark) in pyarrow rather than SQL, including
 the product version in force at the time. The database only does the matching: the recomputed rows
-are copied into a temporary table and compared with `EXCEPT ALL`, so Python never holds the
-warehouse's rows.
+are copied into temporary tables and compared as bags of rows, so Python never holds the
+warehouse's rows. Recomputing needs only the files, so it can run while a build is still going.
 
 Queries here are built only from the names in this file; `schema` is never taken from input.
 """
@@ -399,56 +399,92 @@ def _product_versions(data: Path, deliveries: list[str]) -> pa.Table:
     return versions.append_column("product_key", pa.array(keys, pa.string()))
 
 
-def _copy_in(conn: psycopg.Connection, rows: pa.Table) -> None:
-    """Put the recomputed rows in a temporary table, a batch at a time."""
+def _copy_in(conn: psycopg.Connection, rows: pa.Table, into: str) -> None:
+    """Put recomputed rows in a temporary table, a batch at a time."""
     columns = ", ".join(f"{f.name} {_SQL_TYPES[f.type]}" for f in rows.schema)
-    conn.execute("DROP TABLE IF EXISTS pg_temp.recomputed")
-    conn.execute(f"CREATE TEMP TABLE recomputed ({columns}) ON COMMIT DROP".encode())
+    conn.execute(f"DROP TABLE IF EXISTS pg_temp.{into}".encode())
+    conn.execute(f"CREATE TEMP TABLE {into} ({columns})".encode())
     names = ", ".join(rows.column_names)
-    statement = f"COPY recomputed ({names}) FROM STDIN (FORMAT csv)".encode()
+    statement = f"COPY {into} ({names}) FROM STDIN (FORMAT csv)".encode()
     options = pacsv.WriteOptions(include_header=False)
     with conn.cursor() as cursor, cursor.copy(statement) as copy:
         for batch in rows.to_batches(max_chunksize=_BATCH):
             buffer = io.BytesIO()
             pacsv.write_csv(batch, buffer, write_options=options)
             copy.write(buffer.getvalue())
-    conn.execute("ANALYZE recomputed")
+    conn.execute(f"ANALYZE {into}".encode())
 
 
 def _compare(
-    conn: psycopg.Connection, table: str, key: tuple[str, ...], columns: list[str]
-) -> dict[str, Any]:
-    names = ", ".join(columns)
-    read = ", ".join(_READ_AS.get(name, name) + f" AS {name}" for name in columns)
-    wanted = f"SELECT {names} FROM recomputed"  # noqa: S608
-    found = f"SELECT {read} FROM {table}"  # noqa: S608
-    examples: list[str] = []
-    counts = []
-    for left, right in ((wanted, found), (found, wanted)):
-        query = (
-            f"SELECT count(*) OVER (), {', '.join(key)} FROM "  # noqa: S608
-            f"({left} EXCEPT ALL {right}) AS difference ORDER BY {', '.join(key)} "
-            f"LIMIT {_EXAMPLES}"
-        )
-        rows = conn.execute(query.encode()).fetchall()
-        counts.append(rows[0][0] if rows else 0)
-        for row in rows:
-            name = "/".join(str(value) for value in row[1:])
-            if name not in examples:
-                examples.append(name)
-    # A row that differs is both missing and unexpected; count it once.
-    return {"source": 0, "warehouse": max(counts), "examples": examples[:_EXAMPLES]}
-
-
-def attribution(
     conn: psycopg.Connection,
-    data: Path,
-    deliveries: list[str],
-    schema: str,
+    table: str,
+    key: tuple[str, ...],
+    columns: list[str],
+    recomputed: str,
+) -> dict[str, Any]:
+    """The difference between two bags of rows, in both directions, in one pass over each.
+
+    Recomputed rows count +1 and published rows -1; identical rows are grouped, nulls with nulls,
+    as `EXCEPT` groups them. A group that does not sum to zero is that many rows missing from the
+    warehouse (above zero) or unexpected in it (below), which is what `EXCEPT ALL` each way counts.
+    """
+    names = ", ".join(columns)
+    keys = ", ".join(key)
+    read = ", ".join(_READ_AS.get(name, name) + f" AS {name}" for name in columns)
+    query = f"""
+        WITH difference AS (
+            SELECT {names}, sum(side) AS surplus
+            FROM (
+                SELECT {names}, 1 AS side FROM {recomputed}
+                UNION ALL
+                SELECT {read}, -1 FROM {table}
+            ) AS both_sides
+            GROUP BY {names}
+            HAVING sum(side) <> 0
+        ), ranked AS (
+            SELECT
+                surplus > 0 AS is_missing,
+                {keys},
+                sum(abs(surplus)) OVER (PARTITION BY surplus > 0) AS rows_on_this_side,
+                row_number() OVER (PARTITION BY surplus > 0 ORDER BY {keys}) AS place
+            FROM difference
+        )
+        SELECT is_missing, rows_on_this_side, {keys} FROM ranked
+        WHERE place <= {_EXAMPLES}
+        ORDER BY is_missing DESC, place
+    """  # noqa: S608
+    examples: list[str] = []
+    counts = {True: 0, False: 0}
+    for is_missing, count, *values in conn.execute(query.encode()).fetchall():
+        counts[is_missing] = int(count)
+        name = "/".join(str(value) for value in values)
+        if name not in examples:
+            examples.append(name)
+    # A row that differs is both missing and unexpected; count it once.
+    return {"source": 0, "warehouse": max(counts.values()), "examples": examples[:_EXAMPLES]}
+
+
+Staged = tuple[str, str, tuple[str, ...], list[str], str]  # check, table, key, columns, temp table
+
+
+def stage(conn: psycopg.Connection, data: Path, deliveries: list[str]) -> list[Staged]:
+    """Recompute every fact from the files into temporary tables. Reads nothing from a build."""
+    staged = []
+    for check, table, key, rows in _expected(data, deliveries):
+        recomputed = f"recomputed_{check}"
+        _copy_in(conn, rows, recomputed)
+        staged.append((check, table, key, rows.column_names, recomputed))
+    return staged
+
+
+def compare(
+    conn: psycopg.Connection, staged: list[Staged], schema: str
 ) -> dict[str, dict[str, Any]]:
     """For each fact: how many rows differ from the files (0 expected), with some of their keys."""
     checks = {}
-    for check, table, key, rows in _expected(data, deliveries):
-        _copy_in(conn, rows)
-        checks[check] = _compare(conn, f"{schema}.{table}", key, rows.column_names)
+    with conn.transaction():
+        # Grouping the largest fact takes under 200 MB; at the 4 MB default it spills to disk.
+        conn.execute("SET LOCAL work_mem = '256MB'")
+        for check, table, key, columns, recomputed in staged:
+            checks[check] = _compare(conn, f"{schema}.{table}", key, columns, recomputed)
     return checks

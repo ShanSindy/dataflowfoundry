@@ -203,16 +203,54 @@ def test_a_long_reader_delays_publication_without_blocking_anyone_else(built_sce
 
 
 def test_loads_wait_while_candidates_are_checked(built_scenario, monkeypatch):
-    check, free = module.reconcile, []
+    free = []
 
-    def observed(data, **options):
-        free.append(rows(f"SELECT pg_try_advisory_xact_lock({LOAD_LOCK})")[0][0])
-        return check(data, **options)
+    def watched(step):
+        def observed(*args):
+            free.append(rows(f"SELECT pg_try_advisory_xact_lock({LOAD_LOCK})")[0][0])
+            return step(*args)
 
-    monkeypatch.setattr(module, "reconcile", observed)
+        return observed
+
+    monkeypatch.setattr(module, "prepare", watched(module.prepare))
+    monkeypatch.setattr(module, "compare", watched(module.compare))
     transform(built_scenario / "data")
 
-    assert free == [False]
+    assert free == [False, False]
+
+
+@pytest.mark.parametrize("step", ["prepare", "compare"])
+def test_a_check_that_cannot_finish_publishes_nothing(built_scenario, monkeypatch, step):
+    before = published()
+    add_an_order(built_scenario)
+
+    def broken(*args):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(module, step, broken)
+    with pytest.raises(OSError, match="no space left"):
+        transform(built_scenario / "data")
+
+    assert published() == before
+
+
+def test_a_failed_build_waits_for_the_recomputation_before_giving_up(built_scenario, monkeypatch):
+    """The thread must not outlive the call that started it, or the load lock that covers it."""
+    finished, recompute = [], module.prepare
+
+    def slow(*args):
+        time.sleep(3)
+        finished.append(recompute(*args))
+
+    def broken(*args):
+        raise TransformError("dbt failed")
+
+    monkeypatch.setattr(module, "prepare", slow)
+    monkeypatch.setattr(module, "_dbt", broken)
+    with pytest.raises(TransformError, match="dbt failed"):
+        transform(built_scenario / "data")
+
+    assert len(finished) == 1
 
 
 def test_a_standalone_check_waits_for_a_load_or_build_to_finish(built_scenario):
