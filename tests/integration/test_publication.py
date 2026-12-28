@@ -6,12 +6,13 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psycopg
 import pytest
 
-from dataflowfoundry import cli
+from dataflowfoundry import attribution, cli
 from dataflowfoundry import transform as module
 from dataflowfoundry.attribution import Stopped
 from dataflowfoundry.config import db_settings
@@ -263,6 +264,52 @@ def test_a_failed_build_stops_the_recomputation_and_waits_for_it(built_scenario,
             " AND pid <> pg_backend_pid() AND state <> 'idle' AND usename = current_user"
         ).fetchone()
     assert busy == (0,)
+
+
+def test_an_interrupt_after_the_build_stops_the_recomputation_mid_copy(built_scenario, monkeypatch):
+    """Ctrl-C while waiting for it once dbt is done, with rows already flowing to the server."""
+    before = published()
+    copying, ended, recompute = threading.Event(), [], module.prepare
+    copy_in = attribution._copy_in
+
+    def held(conn, rows_to_copy, into, stopped):
+        batches = []
+
+        def stopped_after_the_first_batch():
+            if batches:
+                copying.set()
+                wait_for(stopped, 120)
+            batches.append(1)
+            return stopped()
+
+        copy_in(conn, rows_to_copy, into, stopped_after_the_first_batch)
+
+    def watched(*args):
+        try:
+            return recompute(*args)
+        except Stopped:
+            ended.append("stopped")
+            raise
+
+    def interrupted(timeout=None):
+        assert copying.wait(30)
+        raise KeyboardInterrupt
+
+    class InterruptedWait(ThreadPoolExecutor):
+        def submit(self, *args):
+            future = super().submit(*args)
+            future.result = interrupted
+            return future
+
+    monkeypatch.setattr(attribution, "_BATCH", 1)
+    monkeypatch.setattr(attribution, "_copy_in", held)
+    monkeypatch.setattr(module, "prepare", watched)
+    monkeypatch.setattr(module, "ThreadPoolExecutor", InterruptedWait)
+    with pytest.raises(KeyboardInterrupt):
+        transform(built_scenario / "data")
+
+    assert ended == ["stopped"]
+    assert published() == before
 
 
 def test_a_standalone_check_waits_for_a_load_or_build_to_finish(built_scenario):

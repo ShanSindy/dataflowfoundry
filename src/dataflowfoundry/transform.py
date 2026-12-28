@@ -209,10 +209,11 @@ def _build_and_check(
         try:
             _prepare_candidates(conn, full_refresh=full_refresh)
             results = _build(conn, settings, arguments)
+            recomputed = files.result()  # an interrupt while waiting here stops it too
         except BaseException:
             stop.set()
             raise
-        return results, compare(checker, files.result(), CANDIDATE)["failed"]
+        return results, compare(checker, recomputed, CANDIDATE)["failed"]
 
 
 def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[str, Any]:
