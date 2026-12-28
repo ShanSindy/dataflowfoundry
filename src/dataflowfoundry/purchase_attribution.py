@@ -1,4 +1,4 @@
-"""What the two purchasing facts should hold, recomputed from the validated files.
+"""What the purchasing facts and marts should hold, recomputed from the validated files.
 
 The same rules as the SQL models, written a second time; `attribution` does the comparing.
 """
@@ -234,6 +234,74 @@ def performance(lines: pa.Table, as_of: date | None) -> pa.Table:
     grouped = grouped.rename_columns([*key, *measures])
     through = pa.repeat(day, grouped.num_rows)
     return grouped.append_column("data_through", through)
+
+
+def _overdue(lines: pa.Table, as_of: date | None) -> pa.ChunkedArray:
+    """Days past the first expected date, never below zero."""
+    day = pa.scalar(as_of or date.min, pa.date32()).cast(pa.int32())
+    start = lines["original_expected_date"].cast(pa.int32())
+    return _positive(pc.subtract(day, start)).cast(pa.int64())
+
+
+def outstanding(lines: pa.Table, as_of: date | None) -> pa.Table:
+    """What `mart_outstanding_purchase_orders` should hold, from lines that carry their names."""
+    waiting = lines.filter(pc.greater(lines["outstanding_quantity"], 0))
+    return waiting.select(
+        [*LINE_KEY, "supplier_id", "supplier_name", "warehouse_id", "warehouse_name",
+         "product_name", "ordered_date", "original_expected_date", "current_expected_date",
+         "expected_revisions", "outstanding_quantity", "unconfirmed_quantity"]
+    ).append_column("days_overdue", _overdue(waiting, as_of))  # fmt: skip
+
+
+def exceptions(lines: pa.Table, receipts: pa.Table, as_of: date | None) -> pa.Table:
+    """What `mart_purchasing_exceptions` should hold, before supplier and warehouse names."""
+    day = pa.scalar(as_of or date.min, pa.date32())
+    found: list[pa.Table] = []
+
+    def listed(kind: str, rows: pa.Table, mask: pa.ChunkedArray, when: str, quantity: str) -> None:
+        kept = rows.filter(mask)  # a comparison with a missing date keeps nothing, as in SQL
+        found.append(
+            pa.table(
+                {
+                    "exception": pa.repeat(pa.scalar(kind), kept.num_rows),
+                    "po_id": kept["po_id"],
+                    "line_number": kept["line_number"],
+                    "supplier_id": kept["supplier_id"],
+                    "warehouse_id": kept["warehouse_id"],
+                    "event_date": kept[when],
+                    "quantity": kept[quantity],
+                }
+            )
+        )
+
+    cancelled = pc.equal(lines["line_state"], "cancelled")
+    over = pc.and_(pc.greater(lines["over_quantity"], 0), pc.invert(cancelled))
+    listed("over_received", lines, over, "last_received_date", "over_quantity")
+    unwanted = pc.and_(cancelled, pc.greater(lines["received_quantity"], 0))
+    listed(
+        "received_on_cancelled_line", lines, unwanted, "last_received_date", "received_quantity"
+    )
+    short = pc.greater(lines["short_quantity"], 0)
+    listed("closed_short", lines, short, "original_expected_date", "short_quantity")
+    overdue = pc.and_(
+        pc.greater(lines["outstanding_quantity"], 0), pc.greater(_overdue(lines, as_of), 0)
+    )
+    listed("overdue_open", lines, overdue, "original_expected_date", "outstanding_quantity")
+
+    unconfirmed = pc.and_(
+        pc.is_null(receipts["received_date"]), pc.less(receipts["original_expected_date"], day)
+    )
+    listed("receipt_unconfirmed", receipts, unconfirmed, "dispatched_date", "quantity")
+    early = pc.less(receipts["received_date"], receipts["ordered_date"])
+    listed("received_before_ordered", receipts, early, "received_date", "quantity")
+    elsewhere = pc.and_(
+        pc.is_valid(receipts["received_date"]),
+        pc.not_equal(receipts["warehouse_id"], receipts["ordered_warehouse_id"]),
+    )
+    listed("received_at_another_warehouse", receipts, elsewhere, "received_date", "quantity")
+    misnamed = receipts["header_names_other_order"]
+    listed("shipment_names_another_order", receipts, misnamed, "dispatched_date", "quantity")
+    return pa.concat_tables(found)
 
 
 def purchasing(
