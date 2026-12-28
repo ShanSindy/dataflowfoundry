@@ -1,4 +1,4 @@
-"""Compare every fact row, by its key, with the same row recomputed from the validated files.
+"""Compare every fact row, and three purchasing marts, with rows recomputed from the files.
 
 Totals agree when a refund sits on the wrong line or stock under the wrong product. This rebuilds
 every column of every fact (except the build's own watermark) in pyarrow rather than SQL, including
@@ -24,6 +24,8 @@ import pyarrow.parquet as pq
 from dataflowfoundry.purchase_attribution import (
     LINE_KEY,
     data_through,
+    exceptions,
+    outstanding,
     performance,
     purchasing,
 )
@@ -320,6 +322,18 @@ def _expected(data: Path, deliveries: list[str]) -> Iterator[Expected]:
 def _purchasing(
     data: Path, deliveries: list[str], warehouses: pa.Table, versions: pa.Table
 ) -> Iterator[Expected]:
+    suppliers, places = (
+        latest(data, deliveries, entity, (name,)).select([key_column, name])
+        for entity, key_column, name in (
+            ("suppliers", "supplier_id", "supplier_name"),
+            ("warehouses", "warehouse_id", "warehouse_name"),
+        )
+    )
+
+    def named(rows: pa.Table) -> pa.Table:
+        rows = rows.join(suppliers, keys="supplier_id", join_type="inner")
+        return rows.join(places, keys="warehouse_id", join_type="inner")
+
     for lines, items in purchasing(data, deliveries, warehouses):
         lines = lines.append_column("at", _seconds(lines["ordered_at"]))
         lines = _priced(lines, versions, same_instant_applies=True)
@@ -360,14 +374,16 @@ def _purchasing(
             ]
         ).join(warehouses, keys="warehouse_id", join_type="inner")
         mart_key = ("expected_month", "supplier_id", "warehouse_id")
-        measures = performance(lines, data_through(data, deliveries))
-        for entity, key_column, name in (
-            ("suppliers", "supplier_id", "supplier_name"),
-            ("warehouses", "warehouse_id", "warehouse_name"),
-        ):
-            names = latest(data, deliveries, entity, (name,)).select([key_column, name])
-            measures = measures.join(names, keys=key_column, join_type="inner")
+        as_of = data_through(data, deliveries)
+        measures = named(performance(lines, as_of))
         yield "performance_attribution", "mart_supplier_performance", mart_key, measures
+        waiting = named(lines).join(_product_names(versions), keys="product_key", join_type="inner")
+        yield (
+            "outstanding_attribution",
+            "mart_outstanding_purchase_orders",
+            tuple(LINE_KEY),
+            outstanding(waiting, as_of),
+        )
 
         key = ("inbound_id", "line_number")
         yield "receipt_attribution", "fct_receipt_line", key, receipts.select(
@@ -375,18 +391,28 @@ def _purchasing(
              "product_id", "ordered_date", "original_expected_date", "dispatched_date",
              "received_date", "quantity", "header_names_other_order"]
         )  # fmt: skip
+        found = named(exceptions(lines, receipts, as_of))
+        found_key = ("exception", *LINE_KEY)
+        yield "exception_attribution", "mart_purchasing_exceptions", found_key, found
+
+
+def _product_names(versions: pa.Table) -> pa.Table:
+    """One name for each product key; a version delivered twice keeps its first."""
+    versions = versions.append_column("_row", pa.array(range(versions.num_rows), pa.int64()))
+    first = versions.group_by(["product_key"]).aggregate([("_row", "min")])["_row_min"]
+    return versions.take(first).select(["product_key", "product_name"])
 
 
 def _product_versions(data: Path, deliveries: list[str]) -> pa.Table:
     """Every version of every product, with the key `dim_product` gives it."""
-    columns = ["product_id", "unit_cost_cents", "updated_at"]
+    columns = ["product_id", "product_name", "unit_cost_cents", "updated_at"]
     tables = [
         pq.read_table(path, columns=columns)
         for delivery_id in deliveries
         if (path := data / "validated" / delivery_id / "products.parquet").exists()
     ]
     if not tables:
-        tables = [latest(data, [], "products", ("unit_cost_cents",)).select(columns)]
+        tables = [latest(data, [], "products", ("product_name", "unit_cost_cents")).select(columns)]
     versions = pa.concat_tables(tables)
     keys = [
         hashlib.md5(f"{product}|{second}".encode(), usedforsecurity=False).hexdigest()

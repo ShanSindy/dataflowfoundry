@@ -54,6 +54,15 @@ unknown JSON field, is refused rather than ignored. Accepting a changed source m
   A purchase order raised before the sender moved to version 2 is unknown unless the sender delivers
   it: lines and shipments that name it are quarantined as `unknown_reference`, and count towards the
   delivery's rejection limit. Have the sender include every open order in its first version 2 delivery.
+  Version 1 had no purchase orders, so this release cannot reconstruct them.
+- **Records set aside for a missing order:** they are listed in data quality and kept with the raw
+  copy. Have the sender deliver the order and its lines in a delivery of their own, then:
+  1. Load that delivery by name, `ingest --delivery <orders>`. Plain `ingest` stops at a refused
+     delivery and never reaches a later folder.
+  2. Then, oldest first, for each delivery that was refused or had records set aside: run
+     `ingest --delivery <name>` if it was refused, or `ingest --delivery <name> --reprocess` if it
+     loaded. Order matters: a shipment's items are set aside again if its header has not come back.
+  3. Run `ingest`, then `transform`.
 - **A sender on the wrong version:** a delivery naming an unsupported version, or a version 1 delivery
   containing a version 2 file, is refused as `manifest_error` before anything is loaded.
 - **Rollback:**

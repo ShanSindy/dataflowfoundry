@@ -8,6 +8,7 @@ from datetime import date
 
 import pytest
 
+from dataflowfoundry import transform as module
 from dataflowfoundry.config import db_settings
 from dataflowfoundry.db import connect
 from dataflowfoundry.load import process_delivery
@@ -384,6 +385,46 @@ TAMPERED = {
     ),
 }
 
+OUTSTANDING = "marts.mart_outstanding_purchase_orders"
+EXCEPTIONS = "marts.mart_purchasing_exceptions"
+TAMPERED |= {
+    case: (check, statement)
+    for check, cases in {
+        "outstanding_attribution": {
+            "an outstanding line missing": f"DELETE FROM {OUTSTANDING} WHERE po_id = 'PO8'",
+            "an outstanding line listed twice": f"INSERT INTO {OUTSTANDING}"
+            f" SELECT * FROM {OUTSTANDING} WHERE po_id = 'PO8'",
+            "a line listed that is not outstanding": f"INSERT INTO {OUTSTANDING} (po_id,"
+            f" line_number, outstanding_quantity) VALUES ('PO5', 1, 2)",
+            "outstanding units moved between lines": f"UPDATE {OUTSTANDING} SET"
+            " outstanding_quantity = outstanding_quantity"
+            " + CASE po_id WHEN 'PO7' THEN 1 ELSE -1 END WHERE po_id IN ('PO7', 'PO8')",
+            "outstanding under another supplier": f"UPDATE {OUTSTANDING}"
+            " SET supplier_id = 'S2', supplier_name = 'Supplier 2' WHERE po_id = 'PO8'",
+            "outstanding at another warehouse": f"UPDATE {OUTSTANDING}"
+            " SET warehouse_id = 'W2', warehouse_name = 'Two' WHERE po_id = 'PO8'",
+            "outstanding of another product": f"UPDATE {OUTSTANDING} SET product_name = 'Saw'",
+            "outstanding less overdue": f"UPDATE {OUTSTANDING} SET days_overdue = 0",
+        },
+        "exception_attribution": {
+            "an exception missing": f"DELETE FROM {EXCEPTIONS} WHERE exception = 'closed_short'",
+            "an exception listed twice": f"INSERT INTO {EXCEPTIONS}"
+            f" SELECT * FROM {EXCEPTIONS} WHERE exception = 'closed_short'",
+            "an exception relabelled": f"UPDATE {EXCEPTIONS} SET exception = 'over_received'"
+            " WHERE exception = 'closed_short'",
+            "exception units moved between lines": f"UPDATE {EXCEPTIONS} SET quantity ="
+            " quantity + CASE exception WHEN 'closed_short' THEN 1 ELSE -1 END"
+            " WHERE exception IN ('closed_short', 'over_received')",
+            "exception against the ordered warehouse": f"UPDATE {EXCEPTIONS}"
+            " SET warehouse_id = 'W1', warehouse_name = 'One'"
+            " WHERE exception = 'received_at_another_warehouse'",
+            "exception under another supplier's name": f"UPDATE {EXCEPTIONS}"
+            " SET supplier_name = 'Supplier 2'",
+        },
+    }.items()
+    for case, statement in cases.items()
+}
+
 
 @pytest.mark.parametrize("case", TAMPERED)
 def test_reconciliation_notices_purchasing_figures_in_the_wrong_place(purchasing, case):
@@ -392,3 +433,109 @@ def test_reconciliation_notices_purchasing_figures_in_the_wrong_place(purchasing
         conn.execute(statement)
 
     assert check in reconcile(purchasing / "data")["failed"]
+
+
+def test_a_wrong_purchasing_mart_is_not_published(purchasing, monkeypatch):
+    before = everything()
+    build(purchasing, "2026-01-11", {
+        "inbound_shipments": [inbound("IN8", "PO8", 11, dispatched=10)],
+        "inbound_shipment_items": [item("IN8", "PO8", 4, day=11)],
+    })  # fmt: skip
+    run_dbt = module._dbt
+
+    def misfiled(settings, arguments, schema):
+        results = run_dbt(settings, arguments, schema)
+        with connect(settings) as conn:
+            for table in ("mart_outstanding_purchase_orders", "mart_purchasing_exceptions"):
+                conn.execute(f"UPDATE {schema}.{table} SET warehouse_name = 'Elsewhere'".encode())
+        return results
+
+    monkeypatch.setattr(module, "_dbt", misfiled)
+    result = transform(purchasing / "data")
+
+    assert result["published"] is False
+    assert result["failed"] == ["outstanding_attribution", "exception_attribution"]
+    assert everything() == before
+
+
+def test_the_rarer_exceptions_and_the_name_in_force_when_ordered(purchasing):
+    before = "2025-12-31T08:00:00Z"
+    build(purchasing, "2026-01-11", {
+        "products": [["P1", "SKU1", "Mallet", "C1", "S1", "10.00", "4.00", "USD", at(11, 1)]],
+        "inbound_shipments": [
+            inbound("IN10", "PO3", 6),  # against a cancelled line
+            ["IN11", "PO8", "W1", "2025-12-30T05:00:00Z", before, at(11, 1)],  # before the order
+            inbound("IN12", "PO1", 6),  # header names PO1, the item PO8
+        ],
+        "inbound_shipment_items": [
+            item("IN10", "PO3", 3, day=11),
+            item("IN11", "PO8", 2, day=11),
+            item("IN12", "PO8", 1, day=11),
+        ],
+    })  # fmt: skip
+    assert transform(purchasing / "data")["published"]
+
+    found = rows(
+        f"SELECT exception, po_id, quantity FROM {EXCEPTIONS} WHERE exception IN"
+        " ('received_on_cancelled_line', 'received_before_ordered',"
+        " 'shipment_names_another_order') ORDER BY 1"
+    )
+    assert found == [
+        ("received_before_ordered", "PO8", 2),
+        ("received_on_cancelled_line", "PO3", 3),
+        ("shipment_names_another_order", "PO8", 1),
+    ]
+    assert rows(f"SELECT DISTINCT product_name FROM {OUTSTANDING}") == [("Hammer",)]
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def ingest(folder, name, **options):
+    settings = db_settings("ingest")
+    return process_delivery(settings, folder / "inbox", folder / "data", name, **options)
+
+
+def test_orders_from_before_the_upgrade_are_recovered_once_delivered(purchasing):
+    """A receipt for an order the database never held is refused, then loads once it arrives."""
+    write_delivery(purchasing / "inbox", "2026-01-11", {
+        "inbound_shipments": [inbound("IN20", "PO20", 11, dispatched=10)],
+        "inbound_shipment_items": [item("IN20", "PO20", 7, day=11)],
+    })  # fmt: skip
+    refused = ingest(purchasing, "2026-01-11")
+    assert (refused["outcome"], refused["failure_class"]) == ("failed", "quality_threshold")
+
+    build(purchasing, "2026-01-12", {
+        "purchase_orders": [order("PO20")],
+        "purchase_order_lines": [line("PO20")],
+    })  # fmt: skip
+    retried = ingest(purchasing, "2026-01-11")
+    assert (retried["accepted_rows"], retried["rejected_rows"]) == (2, 0)
+    assert transform(purchasing / "data")["published"]
+    assert lines("received_quantity", "outstanding_quantity")[("PO20", 1)] == [7, 3]
+    assert reconcile(purchasing / "data")["failed"] == []
+
+
+def test_set_aside_records_are_reprocessed_oldest_first(purchasing):
+    """The header is in one delivery and its item in the next. A ratio of 1 stands in for
+    deliveries large enough that these records stay under the rejection limit."""
+    for name, rows_by_entity in (
+        ("2026-01-11", {"inbound_shipments": [inbound("IN20", "PO20", 11, dispatched=10)]}),
+        ("2026-01-12", {"inbound_shipment_items": [item("IN20", "PO20", 7, day=11)]}),
+    ):
+        write_delivery(purchasing / "inbox", name, rows_by_entity)
+        held = ingest(purchasing, name, max_reject_ratio=1.0)
+        assert (held["accepted_rows"], held["rejected_rows"]) == (0, 1)
+    assert rows("SELECT DISTINCT rule FROM ops.rejection WHERE delivery_id >= '2026-01-11'") == [
+        ("unknown_reference",)
+    ]
+    build(purchasing, "2026-01-13", {
+        "purchase_orders": [order("PO20")],
+        "purchase_order_lines": [line("PO20")],
+    })  # fmt: skip
+
+    early = ingest(purchasing, "2026-01-12", reprocess=True, max_reject_ratio=1.0)
+    assert early["rejected_rows"] == 1  # its header has not come back yet
+    for name in ("2026-01-11", "2026-01-12"):
+        assert ingest(purchasing, name, reprocess=True)["rejected_rows"] == 0
+    assert transform(purchasing / "data")["published"]
+    assert lines("received_quantity")[("PO20", 1)] == [7]
+    assert reconcile(purchasing / "data")["failed"] == []
