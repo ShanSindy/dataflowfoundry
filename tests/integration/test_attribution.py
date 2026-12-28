@@ -169,9 +169,9 @@ def test_replaying_a_delivery_from_raw_changes_no_attribution(built_scenario):
 def test_every_column_of_every_fact_is_compared(built_scenario, monkeypatch):
     compared, compare = {}, attribution._compare
 
-    def recorded(conn, table, key, columns):
+    def recorded(conn, table, key, columns, recomputed):
         compared[table.split(".")[1]] = set(columns)
-        return compare(conn, table, key, columns)
+        return compare(conn, table, key, columns, recomputed)
 
     monkeypatch.setattr(attribution, "_compare", recorded)
     reconcile(built_scenario / "data")

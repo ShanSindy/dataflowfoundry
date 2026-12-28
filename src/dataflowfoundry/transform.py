@@ -17,6 +17,7 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ import psycopg
 from dataflowfoundry.config import DbSettings, db_settings
 from dataflowfoundry.db import connect
 from dataflowfoundry.load import LOAD_LOCK
-from dataflowfoundry.reconcile import reconcile
+from dataflowfoundry.reconcile import compare, prepare, reconcile
 
 PROJECT = Path(__file__).resolve().parents[2] / "warehouse"
 PUBLISHED = "marts"
@@ -176,6 +177,31 @@ def _publish_shapes(conn: psycopg.Connection, names: list[str]) -> None:
             conn.execute(f"GRANT SELECT ON {PUBLISHED}.{name} TO dff_bi".encode())
 
 
+def _build(
+    conn: psycopg.Connection, settings: DbSettings, arguments: list[str]
+) -> list[dict[str, Any]]:
+    try:
+        return _dbt(settings, arguments, CANDIDATE)
+    except TransformError:
+        conn.execute("SELECT 1")  # a lost database raises here, and that is worth retrying
+        raise
+
+
+def _build_and_check(
+    conn: psycopg.Connection, settings: DbSettings, arguments: list[str], data: Path
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Build the candidates while recomputing from the files, then hold one against the other.
+
+    The recomputation reads only the delivery list and the files, both settled by the load lock,
+    so it does not matter how far the build has got. Nothing is compared until the build is done.
+    """
+    # The pool is left, and so waited for, before the connection its thread uses is closed.
+    with connect(settings, autocommit=True) as checker, ThreadPoolExecutor(1) as pool:
+        files = pool.submit(prepare, checker, data)
+        results = _build(conn, settings, arguments)
+        return results, compare(checker, files.result(), CANDIDATE)["failed"]
+
+
 def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[str, Any]:
     """Build and publish. With `data`, publication also requires the candidates to reconcile."""
     settings = db_settings("transform")
@@ -183,13 +209,10 @@ def transform(data: Path | None = None, *, full_refresh: bool = False) -> dict[s
     failed: list[str] = []
     with _load_lock(settings) as conn:
         _prepare_candidates(conn, full_refresh=full_refresh)
-        try:
-            results = _dbt(settings, arguments, CANDIDATE)
-        except TransformError:
-            conn.execute("SELECT 1")  # a lost database raises here, and that is worth retrying
-            raise
-        if data is not None:
-            failed = reconcile(data, schema=CANDIDATE)["failed"]
+        if data is None:
+            results = _build(conn, settings, arguments)
+        else:
+            results, failed = _build_and_check(conn, settings, arguments, data)
         if not failed:
             _publish(conn)
     summary = Counter(r["status"] for r in results)
