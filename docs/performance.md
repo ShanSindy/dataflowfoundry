@@ -272,7 +272,8 @@ version 2 have a median of 0.7 ms and a slowest of 7.1 ms.
 Measured on 2026-12-28 on the `extended` profile. Each contract version has one snapshot of the
 database, taken after the last day was ingested, and every build restored that snapshot, so only the
 pipeline image differs. Runs rotated through the versions; five each, medians with ranges. 2 CPUs and
-2 GB per container, PostgreSQL 18, and another project's idle containers running.
+2 GB per container, PostgreSQL 18, with another project's containers and this project's own idle stack and
+test database also running.
 
 | Incremental build | `main` `7e8d795` | with the two mart checks | this change |
 |---|---|---|---|
