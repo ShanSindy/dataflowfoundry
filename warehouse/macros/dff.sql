@@ -53,31 +53,41 @@ s.{{ keys[0] }} in (select {{ keys[0] }} from {{ source('staging', entity) }}
 (select coalesce(max(load_seq), 0) from {{ this }})
 {%- endmacro %}
 
+{# The array is read first, so the few new deliveries are fetched by index. Written as a join,
+   Postgres cannot tell how few they are and reads the whole history. #}
 {% macro newly_loaded(entity) %}
 select s.* from {{ source('staging', entity) }} as s
-inner join {{ source('ops', 'delivery') }} as d on d.delivery_id = s.delivery_id
-where d.load_seq > {{ previous_water() }}
+where s.delivery_id = any(array(
+    select d.delivery_id from {{ source('ops', 'delivery') }} as d
+    where d.load_seq > {{ previous_water() }}
+))
 {% endmacro %}
 
 {# Orders touched by anything delivered since this model was last built. A correction can move a
    record to another order, so this takes the order of every version of a changed record: the one
    that loses it has to be rewritten too. #}
 {% macro changed_orders() %}
-{% set keys = {'orders': ['order_id'], 'order_items': ['order_id', 'line_number'],
-               'shipments': ['shipment_id'], 'shipment_items': ['shipment_id', 'line_number'],
-               'returns': ['return_id']} %}
-{% for entity, key in keys.items() %}
+-- An order's and an order line's key contain the order, so every version of one names the same.
+select n.order_id from ({{ newly_loaded('orders') }}) as n
+union
+select n.order_id from ({{ newly_loaded('order_items') }}) as n
+{% set elsewhere = {'shipments': ['shipment_id'], 'shipment_items': ['shipment_id', 'line_number'],
+                    'returns': ['return_id']} %}
+{% for entity, key in elsewhere.items() %}
+union
 select v.order_id from {{ source('staging', entity) }} as v
-where ({% for k in key %}v.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %}) in (
-    select {% for k in key %}n.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %}
-    from ({{ newly_loaded(entity) }}) as n)
-{% if not loop.last %}union{% endif %}
+where v.{{ key[0] }} = any(array(select n.{{ key[0] }} from ({{ newly_loaded(entity) }}) as n))
+{%- if key | length > 1 %}
+    and ({% for k in key %}v.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %}) in (
+        select {% for k in key %}n.{{ k }}{% if not loop.last %}, {% endif %}{% endfor %}
+        from ({{ newly_loaded(entity) }}) as n)
+{%- endif %}
 {% endfor %}
 union
 -- A shipment is rewritten by its header's order, which need not be the order its items name.
 select h.order_id from {{ source('staging', 'shipments') }} as h
-where h.shipment_id in (
-    select n.shipment_id from ({{ newly_loaded('shipment_items') }}) as n)
+where h.shipment_id = any(array(
+    select n.shipment_id from ({{ newly_loaded('shipment_items') }}) as n))
 {% endmacro %}
 
 {# Orders whose stored region is no longer their warehouse's region. Comparing what was built with
